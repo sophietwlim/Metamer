@@ -1,0 +1,2433 @@
+
+## libraries
+
+```{r}
+# load packages
+options(scipen=999)
+library(dplyr)
+library(plyr)
+library(tidyr)
+library(stats)
+library(ggplot2)
+library(tinytex)
+library(ggpubr)
+library(stats)
+library(rcompanion)
+library(boot)
+#library(dunn.test)
+```
+
+## extract relevant parameters and compute OI for all trials
+```{r}
+
+temp = list.files(pattern="\\.csv$")
+task_data = lapply(temp, read.csv)
+
+# vector of participant numbers (71)
+
+fullnum <- c(40988, 40991, 41223, 41145, 41310, 41311, 41338, 41368, 41393, 41415, 41437, 41462, 41470, 41485,
+  41499, 41555, 41622, 41626, 41644, 41664,41688, 41714, 41733, 41738, 41740, 41761, 41816,
+  41825, 41836, 41846, 41877, 41893, 41899, 41930, 41936, 41961, 41995, 42011, 42042,
+  42045, 42065, 42075, 42098, 42110, 42112, 42121, 42142, 42147, 42149, 42151, 42160, 42215,
+  42227, 42246, 42251, 42253, 42272, 42277, 42280, 42283, 42305, 42310, 42311, 42313,
+  42350, 42361, 42374, 42390, 42393, 42394, 42397, 42401, 42402, 42404, 42494, 42580, 42739, 42745, 42750) 
+
+num <- c(40988, 40991, 41223, 41311, 41338, 41368, 41393, 41415, 41437, 41462, 41470, 41485,
+  41499, 41555, 41622, 41626, 41644, 41664, 41688, 41714, 41733, 41738, 41740, 41761, 41816,
+  41825, 41836, 41846, 41877, 41893, 41899, 41930, 41936, 41961, 41995, 42011, 42042,
+  42045, 42065, 42075, 42098, 42110, 42112, 42121, 42147, 42149, 42151, 42160, 42215,
+  42227, 42246, 42251, 42253, 42272, 42280, 42283, 42305, 42310, 42311, 42313,
+  42350, 42390, 42393, 42394, 42397, 42401, 42402, 42404, 42494, 42580, 42750) 
+
+lwnum <- c(40988, 40991, 41223, 41311, 41338, 41393, 41415, 41437, 41462, 41485,
+  41499, 41555, 41622, 41626, 41644, 41688, 41714, 41733, 41738, 41740, 41761, 41816,
+  41825, 41846, 41877, 41893, 41899, 41930, 41936, 41961, 41995, 42011, 42042,
+  42045, 42065, 42075, 42110, 42112, 42121, 42147, 42149, 42151, 42160, 42215,
+  42246, 42251, 42253, 42272, 42280, 42283, 42305, 42310, 42311, 42313,
+  42350, 42390, 42393, 42394, 42397, 42401, 42402, 42404, 42494, 42580, 42750) 
+
+outliers <- c(41145, 41310, 42142, 42277, 42361, 42374, 42739, 42745)
+
+LWoutliers <- c(41368, 41470, 41664,41836, 42098, 42227)
+
+# POS (41470, 42227)
+
+# extract relevant parameters 
+extractallFunc <- function(df) {
+df <- df %>%
+  # Creates an accurate Likelihood mean
+  mutate(Likelihood_Mean = (splash1XLocation+splash2XLocation+splash3XLocation+
+                              splash4XLocation+splash5XLocation)/5) %>% 
+  # Diff is used to determine outliers 
+  mutate(Diff = NetXLocation-Likelihood_Mean) %>%
+ # calculate OI for each trial 
+  mutate(mPos = (Likelihood_Mean*(0.136^2))/((.136^2)+(Likelihood_SD^2))) %>%
+  mutate(sPos = sqrt(((.136^2*Likelihood_SD^2)/(.136^2+Likelihood_SD^2)))) %>%
+  mutate(p_suc = (pnorm(NetXLocation+(0.048/2),mPos,sPos)-pnorm(NetXLocation-(0.048/2),mPos,sPos))) %>%
+  mutate(p_maxsuc = pnorm(mPos+(0.048/2),mPos,sPos)-pnorm(mPos-(0.048/2),mPos,sPos)) %>%
+  mutate(OI = p_suc/p_maxsuc)
+# Isolates the columns of interest from the .csv
+df <- select(df,c("participant", "pair_type", "NetXLocation","Likelihood_Mean", "total_score","trial_score", "Diff","OI", "Prior_Mean", "Prior_SD", "Likelihood_SD", "trialcounter", "CoinXLocation")) 
+
+# extract trial specific rows
+# all 450 trials
+ df <- df[c(16:474),]
+# 50 metamer, 50 original, 50 metamer, 50 original 
+ # df <- df[c(148:198, 240:290, 332:382, 424:474),]
+# exclude first 50 trials, 4 blocks of 90
+# df <- df[c(67:474),]
+na.omit(df)
+}
+
+all_df <- lapply(task_data, extractallFunc)
+```
+
+## remove individual trial outliers
+```{r}
+
+Otrials <- function (df){
+  df <- df %>%
+    filter(pair_type == "original")
+}
+Mtrials <- function (df){
+  df <- df %>%
+    filter(pair_type == "metamer")
+}
+
+#These functions remove outliers from the data sets that are +/- 3 MAD from the median
+O_MADcleaner <- function(df) {
+  o <- df %>%
+    filter(pair_type == "original")
+  UL <- median(o[,5])+3*mad(o[,5]) #Defines Upper limit of 3 times the median absolute deviation
+  LL <- median(o[,5])-3*mad(o[,5]) #Defines lower limit
+  oc <- o[o[,5] > LL & o[,5] < UL,] #Creates a new data set of only the trials within the upper and lower limits
+}
+
+M_MADcleaner <- function(df) {
+  m <- df %>%
+    filter(pair_type == "metamer")
+  UL <- median(m[,5])+3*mad(m[,5]) #Defines Upper limit of 3 times the median absolute deviation
+  LL <- median(m[,5])-3*mad(m[,5]) #Defines lower limit
+  mc <- m[m[,5] > LL & m[,5] < UL,] #Creates a new data set of only the trials within the upper and lower limits
+}
+COdata <- lapply(all_df, O_MADcleaner)
+CMdata <- lapply(all_df, M_MADcleaner)
+# combines lists of dfs into a single cleaned version 
+call_df <- c(COdata, CMdata)
+```
+
+## create a median OI 
+```{r}
+
+calc_medianOI <- function(df){
+  df <- df %>%
+    group_by(participant) %>%
+    summarise(OIavg = median(OI)) %>%
+    ungroup() 
+} 
+
+OmedOI <- do.call(rbind, lapply(COdata, calc_medianOI))
+OmedOI$participant <- num
+OmedOI$pair_type <- "original"
+MmedOI <- do.call(rbind, lapply(CMdata, calc_medianOI))
+MmedOI$participant <- num
+MmedOI$pair_type <- "metamer"
+```
+
+
+## likelihood weightings
+```{r}
+
+#Sets up the function to automate the linear model for likelihood weighting
+lwcalc <- function(df) {
+  lm(NetXLocation ~ Likelihood_Mean, data=df)
+}
+
+oln <- lapply(COdata, lwcalc)
+mln <- lapply(CMdata, lwcalc)
+
+# Creates a new data frame with the intercept (x.intercept), coefficient values 
+# (Likelihood_Mean), pair type, and participant number
+
+obn <-data.frame(do.call(rbind, lapply(oln, coef))) 
+mbn <-data.frame(do.call(rbind, lapply(mln, coef)))
+obn$participant <- num
+obn$pair_type <- "original"
+mbn$participant <- num
+mbn$pair_type <- "metamer"
+obn
+mbn
+
+OmeanB0 <- mean(obn$X.Intercept.)
+OmeanB0
+MmeanB0 <- mean(mbn$X.Intercept.)
+MmeanB0
+#function(df){
+#  df <- df %>%
+#    group_by(participant) %>%
+#    summarise(meanB0 = mean(X.Intercept.)) %>%
+#    ungroup()
+#} 
+
+```
+
+
+
+## calculate bayesian optimal likelihood weighting 
+```{r}
+lwOpt <- ((0.085)^2/((0.085)^2 + ((0.15)^2/5)))
+lwOpt
+```
+
+## normality of likelihood weightings & intercept 
+```{r}
+# Runs normality tests (Shapiro Wilks) on each of the likelihood weightings for both pair types
+
+shapiro.test(obn$Likelihood_Mean)
+shapiro.test(mbn$Likelihood_Mean)
+shapiro.test(obn$X.Intercept.)
+shapiro.test(mbn$X.Intercept.)
+
+```
+
+## normality of OI
+```{r}
+# Normality tests on each of the mean OI to establish using median
+
+# calculate mean OI for each pair type
+calc_meanOI <- function(df){
+  df <- df %>%
+    group_by(participant) %>%
+    summarise(meanOI = mean(OI)) %>%
+    ungroup()
+} 
+
+OmeanOI <- do.call(rbind, lapply(COdata, calc_meanOI))
+OmeanOI$participant <- num
+OmeanOI$pair_type <- "original"
+MmeanOI <- do.call(rbind, lapply(CMdata, calc_meanOI))
+MmeanOI$participant <- num
+MmeanOI$pair_type <- "metamer"
+
+# normality tests for each pair type
+shapiro.test(OmeanOI$meanOI)
+shapiro.test(MmeanOI$meanOI)
+
+```
+
+## likelihood weightings & X.Intercept.: original vs metamer; 
+```{r}
+# independent wilcox test to determine if there is a difference
+# in likelihood weightings for the pair types
+
+wilcox.test(obn$Likelihood_Mean, mbn$Likelihood_Mean, paired = TRUE)
+wilcoxonZ(obn$Likelihood_Mean, mbn$Likelihood_Mean)
+
+wilcox.test(obn$X.Intercept., mbn$X.Intercept., paired = TRUE)
+wilcoxonZ(obn$X.Intercept., mbn$X.Intercept.)
+
+```
+```{r}
+```
+
+## likelihood weightings: observed vs optimal 
+```{r}
+# two-sided one sample Wilcox test with the optimal weighting for the 
+# likelihood distribution as the population mean (for each pair type)
+wilcox.test(obn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided")
+wilcoxonZ(obn$Likelihood_Mean, mu= lwOpt)
+wilcox.test(mbn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided")
+wilcoxonZ(mbn$Likelihood_Mean, mu= lwOpt)
+
+```
+
+## diff in likelihood weightings from optimal 
+```{r}
+# Calculates the difference between individual median weighting and optimal
+# Subtracts the observed likelihood weighting form the optimal for each likelihood condition
+obn <- obn %>%
+  mutate(oDiff = Likelihood_Mean-lwOpt)
+mbn <- mbn %>%
+  mutate(mDiff = Likelihood_Mean-lwOpt)
+```
+
+## mean trial score
+```{r}
+calc_meanscore <- function(df){
+  df <- df %>%
+     group_by(participant) %>%
+    summarise(avgscore = mean(trial_score)) %>%
+    ungroup()
+} 
+
+Omedscore <- do.call(rbind, lapply(COdata, calc_meanscore))
+Omedscore$participant <- num
+Omedscore$pair_type <- "original"
+Mmedscore <- do.call(rbind, lapply(CMdata, calc_meanscore))
+Mmedscore$participant <- num
+Mmedscore$pair_type <- "metamer"
+
+# Function to calculate mean OI for trials 131-140
+#trial_ranges <- 131:140
+
+#COdata131 <- lapply(COdata, function(df) {
+#  df <- as.data.frame(df)                # ensure df is a data frame
+#  df[df$trialcounter %in% trial_ranges, ]
+#})
+
+
+#mean_scores131 <- COdata131 %>%
+#  group_by(participant, pair_type) %>%
+#  summarise(mean_score131 = mean(trial_score, na.rm = TRUE), .groups = "drop")
+
+
+
+
+t.test(Omedscore$avgscore, Mmedscore$avgscore, paired = TRUE)
+wilcox.test(Omedscore$avgscore, Mmedscore$avgscore, paired = TRUE)
+
+#t.test(Omedscore131$avgscore, Mmedscore141$avgscore, paired = TRUE)
+#wilcox.test(Omedscore131$avgscore, Mmedscore141$avgscore, paired = TRUE)
+```
+## vectors i need 
+```{r}
+
+neg50num <- c(-50:-1)
+pos50num <- c(1:50)
+pos90num <- c(1:90)
+
+```
+
+## first switch (O->M)
+```{r}
+Oextract50_1 <- function(df){
+  new_df <- df[c(81:130),]
+  new_df$blocktrial <- neg50num
+return(new_df)
+}
+Mextract50_1 <- function(df){
+  new_df <- df[c(1:50),]
+  new_df$blocktrial <- pos50num
+return(new_df)
+}
+
+Mextract90_1 <- function(df){
+  new_df <- df[c(1:90),]
+  new_df$blocktrial <- pos90num
+return(new_df)
+}
+
+pos_trials_func <- function(df){
+  new_df <- df %>% 
+    filter(Likelihood_Mean > 0)
+}
+ 
+neg_trials_func <- function(df){
+  new_df <- df %>% 
+    filter(Likelihood_Mean < 0)
+}
+
+Oblock1 <- lapply(COdata, Oextract50_1)
+Mblock1 <- lapply(CMdata, Mextract50_1)
+M90block1 <- lapply(CMdata, Mextract90_1)
+
+## split the trials into pos or neg likelihood mean 
+Oblock1_pos <- do.call(rbind, lapply(Oblock1, pos_trials_func))
+Oblock1_pos$direction <- "positive"
+Oblock1_neg <- do.call(rbind, lapply(Oblock1, neg_trials_func))
+Oblock1_neg$direction <- "negative"
+Mblock1_pos <- do.call(rbind, lapply(Mblock1, pos_trials_func))
+Mblock1_pos$direction <- "positive"
+Mblock1_neg <- do.call(rbind, lapply(Mblock1, neg_trials_func))
+Mblock1_neg$direction <- "negative"
+all_block1_pos <- rbind(Oblock1_pos, Mblock1_pos)
+all_block1_neg <- rbind(Oblock1_neg, Mblock1_neg)
+all_block1_direction <- rbind(all_block1_pos, all_block1_neg)
+
+Oblock1_pos_list <- lapply(Oblock1, pos_trials_func)
+Oblock1_neg_list <- lapply(Oblock1, neg_trials_func)
+Mblock1_pos_list <- lapply(Mblock1, pos_trials_func)
+Mblock1_neg_list <- lapply(Mblock1, neg_trials_func)
+
+# likelihood weightings
+Oblock1ln <- lapply(Oblock1, lwcalc)
+Mblock1ln <- lapply(Mblock1, lwcalc)
+
+Oblock1bn <-data.frame(do.call(rbind, lapply(Oblock1ln, coef))) 
+Mblock1bn <-data.frame(do.call(rbind, lapply(Mblock1ln, coef))) 
+Oblock1bn$participant <- num
+Oblock1bn$pair_type <- "original"
+Mblock1bn$participant <- num
+Mblock1bn$pair_type <- "metamer"
+
+wilcox.test(Oblock1bn$Likelihood_Mean, Mblock1bn$Likelihood_Mean, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock1bn$Likelihood_Mean, Mblock1bn$Likelihood_Mean)
+
+# median optimality index
+
+Oblock1_medOI <- do.call(rbind, lapply(Oblock1, calc_medianOI))
+Mblock1_medOI <- do.call(rbind, lapply(Mblock1, calc_medianOI))
+wilcox.test(Oblock1_medOI$OIavg, Mblock1_medOI$OIavg,conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock1_medOI$OIavg, Mblock1_medOI$OIavg)
+
+# difference in mean trial score? 
+Oblock1_meanscore <- do.call(rbind, lapply(Oblock1, calc_meanscore))
+Mblock1_meanscore <- do.call(rbind, lapply(Mblock1, calc_meanscore))
+wilcox.test(Oblock1_meanscore$avgscore, Mblock1_meanscore$avgscore, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock1_meanscore$avgscore, Mblock1_meanscore$avgscore)
+```
+
+# second switch (M -> O)
+```{r}
+Oextract50_2 <- function(df){
+  new_df <- df[c(131:180),]
+  new_df$blocktrial <- pos50num
+return(new_df)
+}
+Mextract50_2 <- function(df){
+  new_df <- df[c(41:90),]
+  new_df$blocktrial <- neg50num
+return(new_df)
+}
+Oblock2 <- lapply(COdata, Oextract50_2)
+Mblock2 <- lapply(CMdata, Mextract50_2)
+
+## split the trials into pos or neg likelihood mean 
+Oblock2_pos <- do.call(rbind, lapply(Oblock2, pos_trials_func))
+Oblock2_pos$direction <- "positive"
+Oblock2_neg <- do.call(rbind, lapply(Oblock2, neg_trials_func))
+Oblock2_neg$direction <- "negative"
+Mblock2_pos <- do.call(rbind, lapply(Mblock2, pos_trials_func))
+Mblock2_pos$direction <- "positive"
+Mblock2_neg <- do.call(rbind, lapply(Mblock2, neg_trials_func))
+Mblock2_neg$direction <- "negative"
+all_block2_pos <- rbind(Oblock2_pos, Mblock2_pos)
+all_block2_neg <- rbind(Oblock2_neg, Mblock2_neg)
+all_block2_direction <- rbind(all_block2_pos, all_block2_neg)
+
+Oblock2_pos_list <- lapply(Oblock2, pos_trials_func)
+Oblock2_neg_list <- lapply(Oblock2, neg_trials_func)
+Mblock2_pos_list <- lapply(Mblock2, pos_trials_func)
+Mblock2_neg_list <- lapply(Mblock2, neg_trials_func)
+
+# likelihood weightings
+Oblock2ln <- lapply(Oblock2, lwcalc)
+Mblock2ln <- lapply(Mblock2, lwcalc)
+
+Oblock2bn <-data.frame(do.call(rbind, lapply(Oblock2ln, coef))) 
+Mblock2bn <-data.frame(do.call(rbind, lapply(Mblock2ln, coef))) 
+Oblock2bn$participant <- num
+Oblock2bn$pair_type <- "original"
+Mblock2bn$participant <- num
+Mblock2bn$pair_type <- "metamer"
+
+wilcox.test(Oblock2bn$Likelihood_Mean, Mblock2bn$Likelihood_Mean, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock2bn$Likelihood_Mean, Mblock2bn$Likelihood_Mean)
+
+# median optimality index
+
+Oblock2_medOI <- do.call(rbind, lapply(Oblock2, calc_medianOI))
+Mblock2_medOI <- do.call(rbind, lapply(Mblock2, calc_medianOI))
+wilcox.test(Oblock2_medOI$OIavg, Mblock2_medOI$OIavg, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock2_medOI$OIavg, Mblock2_medOI$OIavg)
+
+# difference in mean trial score? 
+Oblock2_meanscore <- do.call(rbind, lapply(Oblock2, calc_meanscore))
+Mblock2_meanscore <- do.call(rbind, lapply(Mblock2, calc_meanscore))
+wilcox.test(Oblock2_meanscore$avgscore, Mblock2_meanscore$avgscore, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock2_meanscore$avgscore, Mblock2_meanscore$avgscore)
+```
+
+# third switch (O -> M)
+```{r}
+Oextract50_3 <- function(df){
+  new_df <- df[c(171:220),]
+  new_df$blocktrial <- neg50num
+return(new_df)
+}
+Mextract50_3 <- function(df){
+  new_df <- df[c(91:140),]
+  new_df$blocktrial <- pos50num
+return(new_df)
+}
+
+Mextract90_3 <- function(df){
+  new_df <- df[c(91:180),]
+  new_df$blocktrial <- pos90num
+return(new_df)
+}
+
+Oblock3 <- lapply(COdata, Oextract50_3)
+Mblock3 <- lapply(CMdata, Mextract50_3)
+M90block3 <- lapply(CMdata, Mextract90_3)
+
+## split the trials into pos or neg likelihood mean 
+Oblock3_pos <- do.call(rbind, lapply(Oblock3, pos_trials_func))
+Oblock3_pos$direction <- "positive"
+Oblock3_neg <- do.call(rbind, lapply(Oblock3, neg_trials_func))
+Oblock3_neg$direction <- "negative"
+Mblock3_pos <- do.call(rbind, lapply(Mblock3, pos_trials_func))
+Mblock3_pos$direction <- "positive"
+Mblock3_neg <- do.call(rbind, lapply(Mblock3, neg_trials_func))
+Mblock3_neg$direction <- "negative"
+all_block3_pos <- rbind(Oblock3_pos, Mblock3_pos)
+all_block3_neg <- rbind(Oblock3_neg, Mblock3_neg)
+all_block3_direction <- rbind(all_block3_pos, all_block3_neg)
+
+Oblock3_pos_list <- lapply(Oblock3, pos_trials_func)
+Oblock3_neg_list <- lapply(Oblock3, neg_trials_func)
+Mblock3_pos_list <- lapply(Mblock3, pos_trials_func)
+Mblock3_neg_list <- lapply(Mblock3, neg_trials_func)
+
+# likelihood weightings
+Oblock3ln <- lapply(Oblock3, lwcalc)
+Mblock3ln <- lapply(Mblock3, lwcalc)
+
+Oblock3bn <-data.frame(do.call(rbind, lapply(Oblock3ln, coef))) 
+Mblock3bn <-data.frame(do.call(rbind, lapply(Mblock3ln, coef))) 
+Oblock3bn$participant <- num
+Oblock3bn$pair_type <- "original"
+Mblock3bn$participant <- num
+Mblock3bn$pair_type <- "metamer"
+
+wilcox.test(Oblock3bn$Likelihood_Mean, Mblock3bn$Likelihood_Mean, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock3bn$Likelihood_Mean, Mblock3bn$Likelihood_Mean)
+
+# median optimality index
+
+Oblock3_medOI <- do.call(rbind, lapply(Oblock3, calc_medianOI))
+Mblock3_medOI <- do.call(rbind, lapply(Mblock3, calc_medianOI))
+wilcox.test(Oblock3_medOI$OIavg, Mblock3_medOI$OIavg, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock3_medOI$OIavg, Mblock3_medOI$OIavg)
+
+# difference in mean trial score? 
+Oblock3_meanscore <- do.call(rbind, lapply(Oblock3, calc_meanscore))
+Mblock3_meanscore <- do.call(rbind, lapply(Mblock3, calc_meanscore))
+wilcox.test(Oblock3_meanscore$avgscore, Mblock3_meanscore$avgscore, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock3_meanscore$avgscore, Mblock3_meanscore$avgscore)
+```
+
+# switch 4 (M -> O)
+```{r}
+Oextract50_4 <- function(df){
+  new_df <- df[c(221:270),]
+  new_df$blocktrial <- pos50num
+return(new_df)
+}
+Mextract50_4 <- function(df){
+  new_df <- df[c(131:180),]
+  new_df$blocktrial <- neg50num
+return(new_df)
+}
+Oblock4 <- lapply(COdata, Oextract50_4)
+Mblock4 <- lapply(CMdata, Mextract50_4)
+
+## split the trials into pos or neg likelihood mean 
+Oblock4_pos <- do.call(rbind, lapply(Oblock4, pos_trials_func))
+Oblock4_pos$direction <- "positive"
+Oblock4_neg <- do.call(rbind, lapply(Oblock4, neg_trials_func))
+Oblock4_neg$direction <- "negative"
+Mblock4_pos <- do.call(rbind, lapply(Mblock4, pos_trials_func))
+Mblock4_pos$direction <- "positive"
+Mblock4_neg <- do.call(rbind, lapply(Mblock4, neg_trials_func))
+Mblock4_neg$direction <- "negative"
+all_block4_pos <- rbind(Oblock4_pos, Mblock4_pos)
+all_block4_neg <- rbind(Oblock4_neg, Mblock4_neg)
+all_block4_direction <- rbind(all_block4_pos, all_block4_neg)
+
+Oblock4_pos_list <- lapply(Oblock4, pos_trials_func)
+Oblock4_neg_list <- lapply(Oblock4, neg_trials_func)
+Mblock4_pos_list <- lapply(Mblock4, pos_trials_func)
+Mblock4_neg_list <- lapply(Mblock4, neg_trials_func)
+
+# likelihood weightings
+Oblock4ln <- lapply(Oblock4, lwcalc)
+Mblock4ln <- lapply(Mblock4, lwcalc)
+
+Oblock4bn <-data.frame(do.call(rbind, lapply(Oblock4ln, coef))) 
+Mblock4bn <-data.frame(do.call(rbind, lapply(Mblock4ln, coef))) 
+Oblock4bn$participant <- num
+Oblock4bn$pair_type <- "original"
+Mblock4bn$participant <- num
+Mblock4bn$pair_type <- "metamer"
+
+wilcox.test(Oblock4bn$Likelihood_Mean, Mblock4bn$Likelihood_Mean, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock4bn$Likelihood_Mean, Mblock4bn$Likelihood_Mean)
+
+# median optimality index
+
+Oblock4_medOI <- do.call(rbind, lapply(Oblock4, calc_medianOI))
+Mblock4_medOI <- do.call(rbind, lapply(Mblock4, calc_medianOI))
+wilcox.test(Oblock4_medOI$OIavg, Mblock4_medOI$OIavg, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock4_medOI$OIavg, Mblock4_medOI$OIavg)
+
+# difference in mean trial score? 
+Oblock4_meanscore <- do.call(rbind, lapply(Oblock4, calc_meanscore))
+Mblock4_meanscore <- do.call(rbind, lapply(Mblock4, calc_meanscore))
+wilcox.test(Oblock4_meanscore$avgscore, Mblock4_meanscore$avgscore, conf.int = TRUE, paired = TRUE)
+wilcoxonZ(Oblock4_meanscore$avgscore, Mblock4_meanscore$avgscore)
+```
+
+## functions i need 
+```{r}
+# function to compute median for bootstrapping 
+median_func <- function(data, indices) {
+  return(median(data[indices]))
+}
+
+# Function to calculate bootstrapped confidence intervals for each row
+calculate_CI <- function(row_data) {
+  # Perform bootstrap
+  boot_res <- boot(row_data, statistic = median_func, R = 1000)
+  
+  # Calculate 95% confidence intervals
+  boot_ci <- boot.ci(boot_res, type = "perc")
+  
+  # Return the lower and upper CI
+  return(c(boot_ci$percent[4], boot_ci$percent[5]))
+}
+
+# function to compute mean for bootstrapping 
+mean_func <- function(data, indices) {
+  return(mean(data[indices]))
+}
+
+# Function to calculate bootstrapped confidence intervals for each row
+calculate_meanCI <- function(row_data) {
+  # Perform bootstrap
+  boot_res <- boot(row_data, statistic = mean_func, R = 1000)
+  
+  # Calculate 95% confidence intervals
+  boot_ci <- boot.ci(boot_res, type = "perc")
+  
+  # Return the lower and upper CI
+  return(c(boot_ci$percent[4], boot_ci$percent[5]))
+}
+```
+
+## PLOTS
+
+# rearrange data from block1 
+```{r}
+b1O_oimatrix <- matrix(NA, nrow = 50, ncol = length(Oblock1))
+for (i in seq_along(Oblock1)) {
+  b1O_oimatrix[, i] <- Oblock1[[i]]$OI[1:50]
+}
+b1O_med_oi_values <- apply(b1O_oimatrix, 1, median)
+b1OmedOI_df <- data.frame(trial = seq(-50, -1),medOI = b1O_med_oi_values)
+
+## compute the confidence intervals
+b1O_CI <- t(apply(b1O_oimatrix, 1, calculate_CI))
+b1OmedOI_df$upperCI <- b1O_CI[, 2]
+b1OmedOI_df$lowerCI <- b1O_CI[, 1]
+
+b1OmedOI_df$avg <- median(b1OmedOI_df$medOI)
+b1OmedOI_df$transition <- "pre"
+
+b1M_oimatrix <- matrix(NA, nrow = 50, ncol = length(Mblock1))
+for (i in seq_along(Mblock1)) {
+  b1M_oimatrix[, i] <- Mblock1[[i]]$OI[1:50]
+}
+b1M_med_oi_values <- apply(b1M_oimatrix, 1, median)
+b1MmedOI_df <- data.frame(trial = seq(1, 50),medOI = b1M_med_oi_values)
+
+## compute the confidence intervals
+b1M_CI <- t(apply(b1M_oimatrix, 1, calculate_CI))
+b1MmedOI_df$upperCI <- b1M_CI[, 2]
+b1MmedOI_df$lowerCI <- b1M_CI[, 1]
+
+b1MmedOI_df$avg <- median(b1MmedOI_df$medOI)
+b1MmedOI_df$transition <- "post"
+
+b1_combined_medOI_df <- rbind(b1OmedOI_df, b1MmedOI_df)
+b1_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b1_combined_medOI_df)) <= 50, "original", "metamer")
+b1_combined_medOI_df$trial <- as.numeric(b1_combined_medOI_df$trial)
+b1_combined_medOI_df$block <- "switch 1"
+
+
+```
+
+## 90 metamer
+```{r}
+ b1M90_oimatrix <- matrix(NA, nrow = 90, ncol = length(M90block1))
+ for (i in seq_along(M90block1)) {
+  b1M90_oimatrix[, i] <- M90block1[[i]]$OI[1:90]}
+
+ b1M90_med_oi_values <- apply(b1M90_oimatrix, 1, median)
+ b1M90medOI_df <- data.frame(trial = seq(1, 90),medOI = b1M90_med_oi_values)
+
+b1M90_CI <- t(apply(b1M90_oimatrix, 1, calculate_CI))
+ b1M90medOI_df$upperCI <- b1M90_CI[, 2]
+ b1M90medOI_df$lowerCI <- b1M90_CI[, 1]
+ 
+ b1M90medOI_df$avg <- median(b1MmedOI_df$medOI)
+ b1M90medOI_df$transition <- "post"
+
+ b190_combined_medOI_df <- rbind(b1OmedOI_df, b1M90medOI_df)
+ b190_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b190_combined_medOI_df)) <= 50, "original", "metamer")
+ b190_combined_medOI_df$trial <- as.numeric(b190_combined_medOI_df$trial)
+ b190_combined_medOI_df$block <- "first switch"
+ 
+```
+
+# plots the line graph for block 1
+```{r}
+b1_plot <- ggplot(b1_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype, fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  labs(x="trials", y="OI", colour="pairtype") +
+  theme_bw()
+
+print(b1_plot)
+
+```
+
+## plots 50 O and 90 M for the first switch 
+```{r}
+#b190_plot <- ggplot(b190_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype)) +
+ # geom_line() +
+ # geom_ribbon(aes(ymin=medOI+0.6, ymax=medOI-0.5), alpha=0.1, linetype="dotted") +
+ # labs(x="trials", y="OI", colour="pairtype") +
+  #theme_bw()
+
+#print(b190_plot)
+```
+
+# rearrange data from block2
+```{r}
+b2O_oimatrix <- matrix(NA, nrow = 50, ncol = length(Oblock2))
+for (i in seq_along(Oblock2)) {
+  b2O_oimatrix[, i] <- Oblock2[[i]]$OI[1:50]
+}
+b2O_med_oi_values <- apply(b2O_oimatrix, 1, median)
+b2OmedOI_df <- data.frame(trial = seq(1,50),medOI = b2O_med_oi_values)
+
+## compute the confidence intervals
+b2O_CI <- t(apply(b2O_oimatrix, 1, calculate_CI))
+b2OmedOI_df$upperCI <- b2O_CI[, 2]
+b2OmedOI_df$lowerCI <- b2O_CI[, 1]
+
+b2OmedOI_df$avg <- median(b2OmedOI_df$medOI)
+b2OmedOI_df$transition <- "post"
+
+b2M_oimatrix <- matrix(NA, nrow = 50, ncol = length(Mblock2))
+for (i in seq_along(Mblock2)) {
+  b2M_oimatrix[, i] <- Mblock2[[i]]$OI[1:50]
+}
+b2M_med_oi_values <- apply(b2M_oimatrix, 1, median)
+b2MmedOI_df <- data.frame(trial = seq(-50,-1),medOI = b1M_med_oi_values)
+
+## compute the confidence intervals
+b2M_CI <- t(apply(b2M_oimatrix, 1, calculate_CI))
+b2MmedOI_df$upperCI <- b2M_CI[, 2]
+b2MmedOI_df$lowerCI <- b2M_CI[, 1]
+
+b2MmedOI_df$avg <- median(b2MmedOI_df$medOI)
+b2MmedOI_df$transition <- "pre"
+
+# b2_combined_medOI_df <- rbind(b2OmedOI_df, b2MmedOI_df)
+b2_combined_medOI_df <- rbind(b2MmedOI_df, b2OmedOI_df)
+b2_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b1_combined_medOI_df)) <= 50, "metamer", "original")
+b2_combined_medOI_df$trial <- as.numeric(b2_combined_medOI_df$trial)
+b2_combined_medOI_df$block <- "switch 2"
+```
+
+# plots line graph for block 2
+```{r}
+b2_plot <- ggplot(b2_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype, fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  labs(x="trials", y="OI", colour="pairtype") +
+  theme_bw()
+
+print(b2_plot)
+```
+
+# rearrange data for block 3
+```{r}
+b3O_oimatrix <- matrix(NA, nrow = 50, ncol = length(Oblock3))
+for (i in seq_along(Oblock3)) {
+  b3O_oimatrix[, i] <- Oblock3[[i]]$OI[1:50]
+}
+b3O_med_oi_values <- apply(b3O_oimatrix, 1, median)
+b3OmedOI_df <- data.frame(trial = seq(-50,-1),medOI = b3O_med_oi_values)
+
+## compute the confidence intervals
+b3O_CI <- t(apply(b3O_oimatrix, 1, calculate_CI))
+b3OmedOI_df$upperCI <- b3O_CI[, 2]
+b3OmedOI_df$lowerCI <- b3O_CI[, 1]
+
+b3OmedOI_df$avg <- median(b3OmedOI_df$medOI)
+b3OmedOI_df$transition <- "pre"
+
+b3M_oimatrix <- matrix(NA, nrow = 50, ncol = length(Mblock3))
+for (i in seq_along(Mblock3)) {
+  b3M_oimatrix[, i] <- Mblock3[[i]]$OI[1:50]
+}
+b3M_med_oi_values <- apply(b3M_oimatrix, 1, median)
+b3MmedOI_df <- data.frame(trial = seq(1,50),medOI = b3M_med_oi_values)
+
+## compute the confidence intervals
+b3M_CI <- t(apply(b3M_oimatrix, 1, calculate_CI))
+b3MmedOI_df$upperCI <- b3M_CI[, 2]
+b3MmedOI_df$lowerCI <- b3M_CI[, 1]
+
+b3MmedOI_df$avg <- median(b3MmedOI_df$medOI)
+b3MmedOI_df$transition <- "post"
+
+b3_combined_medOI_df <- rbind(b3OmedOI_df, b3MmedOI_df)
+b3_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b3_combined_medOI_df)) <= 50, "original", "metamer")
+b3_combined_medOI_df$trial <- as.numeric(b3_combined_medOI_df$trial)
+b3_combined_medOI_df$block <- "switch 3"
+```
+
+```{r}
+b3M90_oimatrix <- matrix(NA, nrow = 90, ncol = length(M90block3))
+ for (i in seq_along(M90block1)) {
+  b3M90_oimatrix[, i] <- M90block3[[i]]$OI[1:90]}
+
+ b3M90_med_oi_values <- apply(b3M90_oimatrix, 1, median)
+ b3M90medOI_df <- data.frame(trial = seq(1, 90),medOI = b3M90_med_oi_values)
+
+b3M90_CI <- t(apply(b3M90_oimatrix, 1, calculate_CI))
+ b3M90medOI_df$upperCI <- b3M90_CI[, 2]
+ b3M90medOI_df$lowerCI <- b3M90_CI[, 1]
+ 
+ b3M90medOI_df$avg <- median(b3MmedOI_df$medOI)
+ b3M90medOI_df$transition <- "post"
+
+
+ b390_combined_medOI_df <- rbind(b3OmedOI_df, b3M90medOI_df)
+ b390_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b390_combined_medOI_df)) <= 50, "original", "metamer")
+ b390_combined_medOI_df$trial <- as.numeric(b390_combined_medOI_df$trial)
+  b390_combined_medOI_df$block <- "second switch "
+
+```
+
+
+# plots line graph for block3
+```{r}
+b3_plot <- ggplot(b3_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype, fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  labs(x="trials", y="OI", colour="pairtype") +
+  theme_bw()
+
+print(b3_plot)
+```
+
+# rearrange data from block4
+```{r}
+b4O_oimatrix <- matrix(NA, nrow = 50, ncol = length(Oblock4))
+for (i in seq_along(Oblock4)) {
+  b4O_oimatrix[, i] <- Oblock4[[i]]$OI[1:50]
+}
+b4O_med_oi_values <- apply(b4O_oimatrix, 1, median)
+b4OmedOI_df <- data.frame(trial = seq(1,50),medOI = b4O_med_oi_values)
+
+## compute the confidence intervals
+b4O_CI <- t(apply(b4O_oimatrix, 1, calculate_CI))
+b4OmedOI_df$upperCI <- b4O_CI[, 2]
+b4OmedOI_df$lowerCI <- b4O_CI[, 1]
+
+b4OmedOI_df$avg <- median(b4OmedOI_df$medOI)
+b4OmedOI_df$transition <- "post"
+
+b4M_oimatrix <- matrix(NA, nrow = 50, ncol = length(Mblock4))
+for (i in seq_along(Mblock4)) {
+  b4M_oimatrix[, i] <- Mblock4[[i]]$OI[1:50]
+}
+b4M_med_oi_values <- apply(b4M_oimatrix, 1, median)
+b4MmedOI_df <- data.frame(trial = seq(-50,-1),medOI = b4M_med_oi_values)
+
+## compute the confidence intervals
+b4M_CI <- t(apply(b4M_oimatrix, 1, calculate_CI))
+b4MmedOI_df$upperCI <- b4M_CI[, 2]
+b4MmedOI_df$lowerCI <- b4M_CI[, 1]
+
+b4MmedOI_df$avg <- median(b4MmedOI_df$medOI)
+b4MmedOI_df$transition <- "pre"
+
+# b4_combined_medOI_df <- rbind(b4OmedOI_df, b4MmedOI_df)
+b4_combined_medOI_df <- rbind(b4MmedOI_df, b4OmedOI_df)
+b4_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b4_combined_medOI_df)) <= 50, "metamer", "original")
+b4_combined_medOI_df$trial <- as.numeric(b4_combined_medOI_df$trial)
+b4_combined_medOI_df$block <- "switch 4"
+```
+
+# plots line graph for block4
+```{r}
+b4_plot <- ggplot(b4_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype, fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  labs(x="trials", y="OI", colour="pairtype") +
+  theme_bw()
+
+print(b4_plot)
+```
+
+## combine all the med OIs
+```{r}
+all_combined_medOI_df <- rbind(b1_combined_medOI_df, b2_combined_medOI_df, b3_combined_medOI_df, b4_combined_medOI_df)
+
+all_O_to_M_OI <- rbind(b1_combined_medOI_df, b3_combined_medOI_df)
+all90_O_to_M_OI <- rbind(b190_combined_medOI_df, b390_combined_medOI_df)
+all90_O_to_M_OI$transition <- factor(all90_O_to_M_OI$transition, levels=c("pre", "post"))
+
+all_combined_medOI_df$block <- factor(all_combined_medOI_df$block, levels= c("switch 1", "switch 2",
+                                                                             "switch 3", "switch 4"))
+
+all_OIplot <- ggplot(all_combined_medOI_df, aes(y=medOI, x=trial, colour=pairtype,fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+  facet_wrap(~block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  scale_fill_manual(values = c("darkblue", "steelblue1")) +
+  labs(x="Trials From Transition", y="Optimality Index") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+
+print(all_OIplot)
+```
+
+```{r}
+all_O_to_M_OI$pairtype <- factor(all_O_to_M_OI$pairtype, levels = c("original", "metamer"))
+all_O_to_M_OI_plot <- ggplot(all_O_to_M_OI , aes(y=medOI, x=trial, colour=pairtype,fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+   # facet_wrap(~block) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  scale_fill_manual(values = c("steelblue1", "darkblue")) +
+  labs(x="Trials From Transition", y="Optimality Index", colour= "Pair Type", fill = "Pair Type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+
+print(all_O_to_M_OI_plot)
+```
+
+```{r}
+all90_O_to_M_OI$pairtype <- factor(all90_O_to_M_OI$pairtype, levels = c("original", "metamer"))
+all90_O_to_M_OI_plot <- ggplot(all90_O_to_M_OI , aes(y=medOI, x=trial, colour=pairtype,fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+  # facet_wrap(~block) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  scale_fill_manual(values = c("steelblue1", "darkblue")) +
+  labs(x="Trials From Transition", y="Optimality Index", colour = "Pair Type", fill = "Pair Type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+write.csv(all90_O_to_M_OI, "all90_O_to_M_OI.csv", row.names = FALSE)
+print(all90_O_to_M_OI_plot)
+```
+
+## plots of mean scores
+```{r}
+Oblock1_meanscore$pairtype <- "original"
+Oblock1_meanscore$block <- "first switch"
+Oblock1_meanscore$transition <- "pre"
+Mblock1_meanscore$pairtype <- "metamer"
+Mblock1_meanscore$block <- "first switch"
+Mblock1_meanscore$transition <- "post"
+
+Oblock2_meanscore$pairtype <- "original"
+Oblock2_meanscore$block <- "switch 2"
+Oblock2_meanscore$transition <- "post"
+Mblock2_meanscore$pairtype <- "metamer"
+Mblock2_meanscore$block <- "switch 2"
+Mblock2_meanscore$transition <- "pre"
+
+Oblock3_meanscore$pairtype <- "original"
+Oblock3_meanscore$block <- "second switch"
+Oblock3_meanscore$transition <- "pre"
+Mblock3_meanscore$pairtype <- "metamer"
+Mblock3_meanscore$block <- "second switch"
+Mblock3_meanscore$transition <- "post"
+
+Oblock4_meanscore$pairtype <- "original"
+Oblock4_meanscore$block <- "switch 4"
+Oblock4_meanscore$transition <- "post"
+Mblock4_meanscore$pairtype <- "metamer"
+Mblock4_meanscore$block <- "switch 4"
+Mblock4_meanscore$transition <- "pre"
+
+all_mean_score <- rbind(Oblock1_meanscore,Mblock1_meanscore,Oblock2_meanscore,Mblock2_meanscore,
+                        Oblock3_meanscore,Mblock3_meanscore,Oblock4_meanscore,Mblock4_meanscore)
+all_O_to_M_score <- rbind(Oblock1_meanscore,Mblock1_meanscore,Oblock3_meanscore,Mblock3_meanscore)
+all_O_to_M_score$transition <- factor(all_O_to_M_score$transition , levels = c("pre", "post"))
+
+# all_mean_score$block <- factor(all_mean_score$block, levels= c("switch 1", "switch 2",
+                                                                          #   "switch 3", "switch 4"))
+all_mean_score_plot <- ggplot(all_mean_score, aes(pairtype, avgscore, colour = pairtype)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+  facet_wrap(~ block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  ylab("Mean Score")+
+  xlab("Pair Type")+
+  # labs(colour = "pair type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_mean_score_plot
+```
+```{r}
+all_O_to_M_score_plot <- ggplot(all_O_to_M_score, aes(x=transition, y=avgscore, colour = transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+ # stat_boxplot(geom = "errorbar", width=0.25) +
+  facet_wrap(~ block) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  ylab("Mean Score")+
+  xlab("Transition")+
+  labs(colour = "Transition") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_O_to_M_score_plot
+```
+#### ACTUAL SCORE ANALYSIS --------------------------------------------------------------------------------------------------
+```{r}
+pre_all_O_to_M_score <- all_O_to_M_score %>%
+  filter(transition == "pre")
+post_all_O_to_M_score <- all_O_to_M_score %>%
+  filter(transition == "post")
+
+switch1_all_O_to_M_score <- all_O_to_M_score %>%
+  filter(block == "first switch")
+switch2_O_to_M_score <- all_O_to_M_score %>%
+  filter(block == "second switch")
+wilcox.test(pre_all_O_to_M_score$avgscore, post_all_O_to_M_score$avgscore, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pre_all_O_to_M_score$avgscore, post_all_O_to_M_score$avgscore, paired= TRUE)
+wilcox.test(Oblock1_meanscore$avgscore, Mblock1_meanscore$avgscore, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(Oblock1_meanscore$avgscore, Mblock1_meanscore$avgscore, paired = TRUE)
+wilcox.test(Oblock3_meanscore$avgscore, Mblock3_meanscore$avgscore, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(Oblock3_meanscore$avgscore, Mblock3_meanscore$avgscore, paired = TRUE)
+```
+
+## descriptive statistics for scores 
+```{r}
+median(Oblock1_meanscore$avgscore)
+IQR(Oblock1_meanscore$avgscore)
+median(Mblock1_meanscore$avgscore)
+IQR(Mblock1_meanscore$avgscore)
+median(Oblock3_meanscore$avgscore)
+IQR(Oblock3_meanscore$avgscore)
+median(Mblock3_meanscore$avgscore)
+IQR(Mblock3_meanscore$avgscore)
+```
+
+```{r}
+avgscore_interaction_model <- aov(avgscore ~ pairtype * block, data = all_mean_score)
+summary(avgscore_interaction_model)
+```
+## creating OI dataframes
+
+```{r}
+Oblock1_medOI$pairtype <- "original"
+Oblock1_medOI$block <- "first switch"
+Oblock1_medOI$transition <- "pre"
+Oblock1_medOI$participant <- num 
+Mblock1_medOI$pairtype <- "metamer"
+Mblock1_medOI$block <- "first switch"
+Mblock1_medOI$transition <- "post"
+Mblock1_medOI$participant <- num 
+
+Oblock2_medOI$pairtype <- "original"
+Oblock2_medOI$block <- "switch 2"
+Oblock2_medOI$transition <- "post"
+Oblock2_medOI$participant <- num 
+Mblock2_medOI$pairtype <- "metamer"
+Mblock2_medOI$block <- "switch 2"
+Mblock2_medOI$transition <- "pre"
+Mblock2_medOI$participant <- num 
+
+Oblock3_medOI$pairtype <- "original"
+Oblock3_medOI$block <- "second switch"
+Oblock3_medOI$transition <- "pre"
+Oblock3_medOI$participant <- num 
+Mblock3_medOI$pairtype <- "metamer"
+Mblock3_medOI$block <- "second switch"
+Mblock3_medOI$transition <- "post"
+Mblock3_medOI$participant <- num 
+
+Oblock4_medOI$pairtype <- "original"
+Oblock4_medOI$block <- "switch 4"
+Oblock4_medOI$transition <- "post"
+Oblock4_medOI$participant <- num 
+Mblock4_medOI$pairtype <- "metamer"
+Mblock4_medOI$block <- "switch 4"
+Mblock4_medOI$transition <- "pre"
+Mblock4_medOI$participant <- num 
+
+all_med_oi <- rbind(Oblock1_medOI,Mblock1_medOI,Oblock2_medOI,Mblock2_medOI,
+                        Oblock3_medOI,Mblock3_medOI,Oblock4_medOI,Mblock4_medOI)
+all_O_to_M_med_OI <- rbind(Oblock1_medOI,Mblock1_medOI,Oblock3_medOI,Mblock3_medOI)
+all_O_to_M_med_OI$transition <- factor(all_O_to_M_med_OI$transition, levels = c("pre", "post"))
+# all_med_oi$block <- factor(all_med_oi$block, levels= c("switch 1", "switch 2",
+                                                                           #  "switch 3", "switch 4"))
+all_med_oi_plot <- ggplot(all_med_oi, aes(pairtype, OIavg, colour = pairtype)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+  facet_wrap(~ block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  ylab("Median OI")+
+  xlab("Pair Type")+
+  # labs(colour = "Pair Type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_med_oi_plot
+```
+```{r}
+all_O_to_M_med_OI$pairtype <- factor(all_O_to_M_med_OI$pairtype, levels = c("original", "metamer"))
+
+all_O_to_M_med_OI_plot <- ggplot(all_O_to_M_med_OI, aes(x=pairtype, y=OIavg, colour = pairtype)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+  # stat_boxplot(geom = "errorbar", width=0.25) +
+  # facet_wrap(~ block) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  ylab("Median OI")+
+  xlab("Pair Type")+
+  labs(colour = "Pair Type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_O_to_M_med_OI_plot
+```
+
+
+## THIS IS THE ACTUAL OI ANALYSIS THAT I USED
+```{r}
+if ("package:plyr" %in% search()) {
+  detach("package:plyr", unload=TRUE)
+}
+
+library(dplyr)
+
+original_all_O_to_M_med_OI <- all_O_to_M_med_OI %>%
+  filter(pairtype == "original")
+
+metamer_all_O_to_M_med_OI <- all_O_to_M_med_OI %>%
+  filter(pairtype == "metamer")
+
+original_all_O_to_M_med_OIsummary <- original_all_O_to_M_med_OI %>%
+  group_by(participant) %>%
+  summarise(OIavg= median(OIavg))
+original_all_O_to_M_med_OIsummary$pairtype <- "original"
+
+metamer_all_O_to_M_med_OIsummary <- metamer_all_O_to_M_med_OI %>%
+  group_by(participant) %>%
+  summarise(OIavg= median(OIavg))
+metamer_all_O_to_M_med_OIsummary$pairtype <- "metamer"
+
+all_O_to_M_med_OIsummary <- rbind(original_all_O_to_M_med_OIsummary, metamer_all_O_to_M_med_OIsummary)
+
+wilcox.test(original_all_O_to_M_med_OIsummary$OIavg, metamer_all_O_to_M_med_OIsummary$OIavg, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(original_all_O_to_M_med_OIsummary$OIavg, metamer_all_O_to_M_med_OIsummary$OIavg, paired = TRUE)
+
+median(original_all_O_to_M_med_OIsummary$OIavg)
+IQR(original_all_O_to_M_med_OIsummary$OIavg)
+median(metamer_all_O_to_M_med_OIsummary$OIavg)
+IQR(metamer_all_O_to_M_med_OIsummary$OIavg)
+
+shapiro.test(all_O_to_M_med_OIsummary$OIavg)
+
+```
+```{r}
+all_O_to_M_med_OIsummary$pairtype <- factor(all_O_to_M_med_OIsummary$pairtype, levels = c("original", "metamer"))
+
+all_O_to_M_med_OIsummary_plot <- ggplot(all_O_to_M_med_OIsummary, aes(x=pairtype, y=OIavg, colour = pairtype)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  ylab("Median OI")+
+  xlab("Pair Type")+
+  labs(colour = "Pair Type") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_O_to_M_med_OIsummary_plot
+```
+
+
+
+
+## sensory weightings 
+```{r}
+Oblock1bn$block <- "first switch"
+Oblock1bn$transition <- "pre"
+Mblock1bn$block <- "first switch"
+Mblock1bn$transition <- "post"
+Oblock2bn$block <- "switch 2"
+Oblock2bn$transition <- "post"
+Mblock2bn$block <- "switch 2"
+Mblock2bn$transition <- "pre"
+Oblock3bn$block <- "second switch"
+Oblock3bn$transition <- "pre"
+Mblock3bn$block <- "second switch"
+Mblock3bn$transition <- "post"
+Oblock4bn$block <- "switch 4"
+Oblock4bn$transition <- "post"
+Mblock4bn$block <- "switch 4"
+Mblock4bn$transition <- "pre"
+
+all_LW <- rbind(Oblock1bn, Mblock1bn, Oblock2bn, Mblock2bn, Oblock3bn, Mblock3bn,Oblock4bn, Mblock4bn)
+
+all_O_to_M_LW <- all_LW %>%
+  filter(block == "first switch"| block == "second switch")
+
+all_LW_plot <- ggplot(all_LW, aes(y=Likelihood_Mean, x=pair_type, colour=pair_type)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  facet_wrap(~block)+
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  labs(x="Pair Type", y="Slope", colour = "Pair Type") +
+  theme_bw(base_size = 12)
+
+print(all_LW_plot)
+```
+
+```{r}
+
+all_O_to_M_LW <- all_LW %>%
+  filter(block == "first switch"| block == "second switch")
+all_O_to_M_LW$transition <- factor(all_O_to_M_LW$transition, levels = c("pre", "post"))
+
+all_O_to_M_LW_plot <- ggplot(all_O_to_M_LW, aes(x=transition, y=Likelihood_Mean, colour = transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7) +
+# stat_boxplot(geom = "errorbar", width=0.25) +
+  facet_wrap(~ block) +
+  scale_colour_manual(values = c("steelblue1", "darkblue")) +
+  ylab("Slope")+
+  xlab("Transition")+
+  labs(colour = "Transition") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+
+all_O_to_M_LW_plot
+```
+
+### ACTUAL LW ANALYSIS ------------------------------------------------------------------------------------------------------
+```{r}
+pre_all_O_to_M_LW <- all_O_to_M_LW %>%
+  filter(transition == "pre") 
+post_all_O_to_M_LW <- all_O_to_M_LW %>%
+  filter(transition == "post") 
+
+switch1_all_O_to_M_LW  <- all_O_to_M_LW  %>%
+  filter(block == "first switch")
+switch2_all_O_to_M_LW  <- all_O_to_M_LW %>%
+  filter(block == "second switch")
+
+wilcox.test(pre_all_O_to_M_LW$Likelihood_Mean, post_all_O_to_M_LW$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pre_all_O_to_M_LW$Likelihood_Mean, post_all_O_to_M_LW$Likelihood_Mean, paired = TRUE)
+wilcox.test(Oblock1bn$Likelihood_Mean, Mblock1bn$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(Oblock1bn$Likelihood_Mean, Mblock1bn$Likelihood_Mean, paired = TRUE)
+wilcox.test(Oblock3bn$Likelihood_Mean, Mblock3bn$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(Oblock3bn$Likelihood_Mean, Mblock3bn$Likelihood_Mean, paired = TRUE)
+
+## vs optimal
+wilcox.test(Oblock1bn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+wilcoxonZ(Oblock1bn$Likelihood_Mean, mu= lwOpt)
+wilcox.test(Mblock1bn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+wilcoxonZ(Mblock1bn$Likelihood_Mean, mu= lwOpt)
+wilcox.test(Oblock3bn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+wilcoxonZ(Oblock3bn$Likelihood_Mean, mu= lwOpt)
+wilcox.test(Mblock3bn$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+wilcoxonZ(Mblock3bn$Likelihood_Mean, mu= lwOpt)
+
+# wilcox.test(pre_all_O_to_M_LW$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+# wilcox.test(post_all_O_to_M_LW$Likelihood_Mean, mu= lwOpt, alternative = "two.sided", conf.int = TRUE)
+```
+
+## descriptive stats for LW
+```{r}
+median(Oblock1bn$Likelihood_Mean)
+IQR(Oblock1bn$Likelihood_Mean)
+median(Mblock1bn$Likelihood_Mean)
+IQR(Mblock1bn$Likelihood_Mean)
+median(Oblock3bn$Likelihood_Mean)
+IQR(Oblock3bn$Likelihood_Mean)
+median(Mblock3bn$Likelihood_Mean)
+IQR(Mblock3bn$Likelihood_Mean)
+```
+
+## trial by trial SCORES
+## transform data set for block 1 
+```{r}
+b1O_scorematrix <- matrix(NA, nrow = 50, ncol = length(Oblock1))
+for (i in seq_along(Oblock1)) {
+  b1O_scorematrix[, i] <- Oblock1[[i]]$trial_score[1:50]
+}
+b1O_score_values <- apply(b1O_scorematrix, 1, mean)
+b1Oscore_df <- data.frame(trial = seq(-50, -1),meanscore = b1O_score_values)
+
+## compute the confidence intervals
+b1Oscore_CI <- t(apply(b1O_scorematrix, 1, calculate_meanCI))
+b1Oscore_df $upperCI <- b1Oscore_CI[, 2]
+b1Oscore_df $lowerCI <- b1Oscore_CI[, 1]
+
+b1Oscore_df$avg <- mean(b1Oscore_df$meanscore)
+b1Oscore_df$transition <- "pre"
+
+
+b1M_scorematrix <- matrix(NA, nrow = 50, ncol = length(Mblock1))
+for (i in seq_along(Mblock1)) {
+  b1M_scorematrix[, i] <- Mblock1[[i]]$trial_score[1:50]
+}
+b1M_score_values <- apply(b1M_scorematrix, 1, mean)
+b1Mscore_df <- data.frame(trial = seq(1, 50),meanscore = b1M_score_values)
+
+## compute the confidence intervals
+b1Mscore_CI <- t(apply(b1M_scorematrix, 1, calculate_meanCI))
+b1Mscore_df$upperCI <- b1Mscore_CI [, 2]
+b1Mscore_df$lowerCI <- b1Mscore_CI [, 1]
+
+b1Mscore_df$avg <- mean(b1Mscore_df$meanscore)
+b1Mscore_df$transition <- "post"
+
+b1_combined_score_df <- rbind(b1Oscore_df, b1Mscore_df)
+b1_combined_score_df$pairtype <- ifelse(seq_len(nrow(b1_combined_score_df)) <= 50, "original", "metamer")
+b1_combined_score_df$trial <- as.numeric(b1_combined_score_df$trial)
+b1_combined_score_df$block <- "switch 1"
+
+```
+
+## transform data set for block 2
+```{r}
+b2O_scorematrix <- matrix(NA, nrow = 50, ncol = length(Oblock2))
+for (i in seq_along(Oblock2)) {
+  b2O_scorematrix[, i] <- Oblock2[[i]]$trial_score[1:50]
+}
+b2O_score_values <- apply(b2O_scorematrix, 1, mean)
+b2Oscore_df <- data.frame(trial = seq(1, 50),meanscore = b2O_score_values)
+
+## compute the confidence intervals
+b2Oscore_CI <- t(apply(b2O_scorematrix, 1, calculate_meanCI))
+b2Oscore_df $upperCI <- b2Oscore_CI[, 2]
+b2Oscore_df $lowerCI <- b2Oscore_CI[, 1]
+
+b2Oscore_df$avg <- mean(b2Oscore_df$meanscore)
+b2Oscore_df$transition <- "post"
+
+
+b2M_scorematrix <- matrix(NA, nrow = 50, ncol = length(Mblock2))
+for (i in seq_along(Mblock2)) {
+  b2M_scorematrix[, i] <- Mblock2[[i]]$trial_score[1:50]
+}
+b2M_score_values <- apply(b2M_scorematrix, 1, mean)
+b2Mscore_df <- data.frame(trial = seq(-50, -1),meanscore = b2M_score_values)
+
+## compute the confidence intervals
+b2Mscore_CI <- t(apply(b2M_scorematrix, 1, calculate_meanCI))
+b2Mscore_df$upperCI <- b2Mscore_CI [, 2]
+b2Mscore_df$lowerCI <- b2Mscore_CI [, 1]
+
+b2Mscore_df$avg <- mean(b2Mscore_df$meanscore)
+b2Mscore_df$transition <- "pre"
+
+b2_combined_score_df <- rbind(b2Oscore_df, b2Mscore_df)
+b2_combined_score_df$pairtype <- ifelse(seq_len(nrow(b2_combined_score_df)) <= 50, "original", "metamer")
+b2_combined_score_df$trial <- as.numeric(b2_combined_score_df$trial)
+b2_combined_score_df$block <- "switch 2"
+
+```
+
+## transform data set for block 3
+```{r}
+b3O_scorematrix <- matrix(NA, nrow = 50, ncol = length(Oblock3))
+for (i in seq_along(Oblock3)) {
+  b3O_scorematrix[, i] <- Oblock3[[i]]$trial_score[1:50]
+}
+b3O_score_values <- apply(b3O_scorematrix, 1, mean)
+b3Oscore_df <- data.frame(trial = seq(-50, -1),meanscore = b3O_score_values)
+
+## compute the confidence intervals
+b3Oscore_CI <- t(apply(b3O_scorematrix, 1, calculate_meanCI))
+b3Oscore_df $upperCI <- b3Oscore_CI[, 2]
+b3Oscore_df $lowerCI <- b3Oscore_CI[, 1]
+
+b3Oscore_df$avg <- mean(b3Oscore_df$meanscore)
+b3Oscore_df$transition <- "pre"
+
+
+b3M_scorematrix <- matrix(NA, nrow = 50, ncol = length(Mblock3))
+for (i in seq_along(Mblock3)) {
+  b3M_scorematrix[, i] <- Mblock3[[i]]$trial_score[1:50]
+}
+b3M_score_values <- apply(b3M_scorematrix, 1, mean)
+b3Mscore_df <- data.frame(trial = seq(1, 50),meanscore = b3M_score_values)
+
+## compute the confidence intervals
+b3Mscore_CI <- t(apply(b3M_scorematrix, 1, calculate_meanCI))
+b3Mscore_df$upperCI <- b3Mscore_CI [, 2]
+b3Mscore_df$lowerCI <- b3Mscore_CI [, 1]
+
+b3Mscore_df$avg <- mean(b3Mscore_df$meanscore)
+b3Mscore_df$transition <- "post"
+
+b3_combined_score_df <- rbind(b3Oscore_df, b3Mscore_df)
+b3_combined_score_df$pairtype <- ifelse(seq_len(nrow(b3_combined_score_df)) <= 50, "original", "metamer")
+b3_combined_score_df$trial <- as.numeric(b3_combined_score_df$trial)
+b3_combined_score_df$block <- "switch 3"
+```
+
+## transform data set for block 4
+```{r}
+b4O_scorematrix <- matrix(NA, nrow = 50, ncol = length(Oblock4))
+for (i in seq_along(Oblock4)) {
+  b4O_scorematrix[, i] <- Oblock4[[i]]$trial_score[1:50]
+}
+b4O_score_values <- apply(b4O_scorematrix, 1, mean)
+b4Oscore_df <- data.frame(trial = seq(1, 50),meanscore = b4O_score_values)
+
+## compute the confidence intervals
+b4Oscore_CI <- t(apply(b4O_scorematrix, 1, calculate_meanCI))
+b4Oscore_df $upperCI <- b4Oscore_CI[, 2]
+b4Oscore_df $lowerCI <- b4Oscore_CI[, 1]
+
+b4Oscore_df$avg <- mean(b4Oscore_df$meanscore)
+b4Oscore_df$transition <- "post"
+
+
+b4M_scorematrix <- matrix(NA, nrow = 50, ncol = length(Mblock4))
+for (i in seq_along(Mblock4)) {
+  b4M_scorematrix[, i] <- Mblock4[[i]]$trial_score[1:50]
+}
+b4M_score_values <- apply(b4M_scorematrix, 1, mean)
+b4Mscore_df <- data.frame(trial = seq(-50, -1),meanscore = b4M_score_values)
+
+## compute the confidence intervals
+b4Mscore_CI <- t(apply(b4M_scorematrix, 1, calculate_meanCI))
+b4Mscore_df$upperCI <- b4Mscore_CI [, 2]
+b4Mscore_df$lowerCI <- b4Mscore_CI [, 1]
+
+b4Mscore_df$avg <- mean(b4Mscore_df$meanscore)
+b4Mscore_df$transition <- "pre"
+
+b4_combined_score_df <- rbind(b4Oscore_df, b4Mscore_df)
+b4_combined_score_df$pairtype <- ifelse(seq_len(nrow(b4_combined_score_df)) <= 50, "original", "metamer")
+b4_combined_score_df$trial <- as.numeric(b4_combined_score_df$trial)
+b4_combined_score_df$block <- "switch 4"
+
+```
+
+## plot for trial by trial scores
+```{r}
+
+all_combined_score_df <- rbind(b1_combined_score_df, b2_combined_score_df, b3_combined_score_df, b4_combined_score_df)
+
+all_combined_score_df$block <- factor(all_combined_score_df$block, levels= c("switch 1", "switch 2",
+                                                                             "switch 3", "switch 4"))
+
+all_scoreplot <- ggplot(all_combined_score_df, aes(y=meanscore, x=trial, colour=pairtype,fill=pairtype)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+  facet_wrap(~block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  scale_fill_manual(values = c("darkblue", "steelblue1")) +
+  labs(x="Trials From Transition", y="Trial Score") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+
+print(all_scoreplot)
+```
+
+```{r}
+all_combined_score_df <- all_combined_score_df %>%
+  filter(block == "switch 1"|block == "switch 3")
+
+all_score_trans_plot <- ggplot(all_combined_score_df, aes(y=meanscore, x=trial, colour=transition,fill=transition)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+  # facet_wrap(~block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  scale_fill_manual(values = c("darkblue", "steelblue1")) +
+  labs(x="Trials From Transition", y="Trial Score") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+
+print(all_score_trans_plot)
+```
+
+
+
+
+## check whether OI differs by block 
+```{r}
+all_original_OI <- all_med_oi %>%
+  filter(pairtype == "original")
+
+all_metamer_OI <- all_med_oi %>%
+  filter(pairtype == "metamer")
+
+O_OI_block_model <- aov(OIavg~block, all_original_OI)
+summary(O_OI_block_model)
+
+M_OI_block_model <- aov(OIavg~block, all_metamer_OI)
+summary(M_OI_block_model)
+
+OI_all_model <- aov(OIavg ~ block*pairtype, all_med_oi)
+summary(OI_all_model)
+
+```
+
+
+## 25 trials pre and post but theres a gap in the post -------------------------------------------------------------------------------
+
+## creating the datasets
+
+## BLOCK 1
+```{r}
+Oextract25_1 <- function(df){
+  new_df <- df[c(106:130),]
+  new_df$transition <- "pre"
+return(new_df)
+} 
+Mextract25_1 <- function(df){
+  new_df <- df[c(41:65),]
+  new_df$transition <- "post"
+return(new_df)
+}
+
+pos_trials_func <- function(df){
+  new_df <- df %>% 
+    filter(Likelihood_Mean > 0)
+}
+ 
+neg_trials_func <- function(df){
+  new_df <- df %>% 
+    filter(Likelihood_Mean < 0)
+}
+  
+O25_block1 <- lapply(COdata, Oextract25_1)
+M25_block1 <- lapply(CMdata, Mextract25_1)
+
+O25_block1_medOI <- do.call(rbind, lapply(O25_block1, calc_medianOI))
+M25_block1_medOI <- do.call(rbind, lapply(M25_block1, calc_medianOI))
+O25_block1_meanscore <- do.call(rbind, lapply(O25_block1, calc_meanscore))
+M25_block1_meanscore <- do.call(rbind, lapply(M25_block1, calc_meanscore))
+
+O25_block1_medOI$transition <- "pre"
+O25_block1_medOI$pairtype <- "original"
+O25_block1_medOI$block <- "switch 1"
+O25_block1_medOI$participant <- num
+M25_block1_medOI$transition <- "post (late)"
+M25_block1_medOI$pairtype <- "metamer"
+M25_block1_medOI$block <- "switch 1"
+M25_block1_medOI$participant <- num
+
+O25_block1_meanscore$transition <- "pre"
+O25_block1_meanscore$pairtype <- "original"
+O25_block1_meanscore$block <- "switch 1"
+O25_block1_meanscore$participant <- num
+M25_block1_meanscore$transition <- "post (late)"
+M25_block1_meanscore$pairtype <- "metamer"
+M25_block1_meanscore$block <- "switch 1"
+M25_block1_meanscore$participant <- num
+
+# likelihood weightings
+O25_block1ln <- lapply(O25_block1, lwcalc)
+M25_block1ln <- lapply(M25_block1, lwcalc)
+
+O25_block1bn <-data.frame(do.call(rbind, lapply(O25_block1ln, coef))) 
+M25_block1bn <-data.frame(do.call(rbind, lapply(M25_block1ln, coef))) 
+O25_block1bn$participant <- num
+O25_block1bn$pair_type <- "original"
+O25_block1bn$block <- "switch 1"
+O25_block1bn$transition <- "pre"
+M25_block1bn$participant <- num
+M25_block1bn$pair_type <- "metamer"
+M25_block1bn$block <- "switch 1"
+M25_block1bn$transition <- "post (late)"
+
+## split the trials into pos or neg likelihood mean 
+O25_block1_pos <- do.call(rbind, lapply(O25_block1, pos_trials_func))
+O25_block1_pos$direction <- "positive"
+O25_block1_neg <- do.call(rbind, lapply(O25_block1, neg_trials_func))
+O25_block1_neg$direction <- "negative"
+M25_block1_pos <- do.call(rbind, lapply(M25_block1, pos_trials_func))
+M25_block1_pos$direction <- "positive"
+M25_block1_neg <- do.call(rbind, lapply(M25_block1, neg_trials_func))
+M25_block1_neg$direction <- "negative"
+all25_block1_pos <- rbind(O25_block1_pos, M25_block1_pos)
+all25_block1_neg <- rbind(O25_block1_neg, M25_block1_neg)
+all25_block1_direction <- rbind(all25_block1_pos, all25_block1_neg)
+
+```
+
+# BLOCK 2
+```{r}
+Oextract25_2 <- function(df){
+  new_df <- df[c(171:195),]
+  new_df$transition <- "post"
+return(new_df)
+}
+Mextract25_2 <- function(df){
+  new_df <- df[c(66:90),]
+  new_df$transition <- "pre"
+return(new_df)
+}
+O25_block2 <- lapply(COdata, Oextract25_2)
+M25_block2 <- lapply(CMdata, Mextract25_2)
+O25_block2_medOI <- do.call(rbind, lapply(O25_block2, calc_medianOI))
+M25_block2_medOI <- do.call(rbind, lapply(M25_block2, calc_medianOI))
+O25_block2_meanscore <- do.call(rbind, lapply(O25_block2, calc_meanscore))
+M25_block2_meanscore <- do.call(rbind, lapply(M25_block2, calc_meanscore))
+
+O25_block2_medOI$transition <- "post (late)"
+O25_block2_medOI$pairtype <- "original"
+O25_block2_medOI$block <- "switch 2"
+O25_block2_medOI$participant <- num
+M25_block2_medOI$transition <- "pre"
+M25_block2_medOI$pairtype <- "metamer"
+M25_block2_medOI$block <- "switch 2"
+M25_block2_medOI$participant <- num
+
+O25_block2_meanscore$transition <- "post (late)"
+O25_block2_meanscore$pairtype <- "original"
+O25_block2_meanscore$block <- "switch 2"
+O25_block2_meanscore$participant <- num
+M25_block2_meanscore$transition <- "pre"
+M25_block2_meanscore$pairtype <- "metamer"
+M25_block2_meanscore$block <- "switch 2"
+M25_block2_meanscore$participant <- num
+
+# likelihood weightings
+O25_block2ln <- lapply(O25_block2, lwcalc)
+M25_block2ln <- lapply(M25_block2, lwcalc)
+
+O25_block2bn <-data.frame(do.call(rbind, lapply(O25_block2ln, coef))) 
+M25_block2bn <-data.frame(do.call(rbind, lapply(M25_block2ln, coef))) 
+O25_block2bn$participant <- num
+O25_block2bn$pair_type <- "original"
+O25_block2bn$block <- "switch 2"
+O25_block2bn$transition <- "post (late)"
+M25_block2bn$participant <- num
+M25_block2bn$pair_type <- "metamer"
+M25_block2bn$block <- "switch 2"
+M25_block2bn$transition <- "pre"
+
+## split the trials into pos or neg likelihood mean 
+O25_block2_pos <- do.call(rbind, lapply(O25_block2, pos_trials_func))
+O25_block2_pos$direction <- "positive"
+O25_block2_neg <- do.call(rbind, lapply(O25_block2, neg_trials_func))
+O25_block2_neg$direction <- "negative"
+M25_block2_pos <- do.call(rbind, lapply(M25_block2, pos_trials_func))
+M25_block2_pos$direction <- "positive"
+M25_block2_neg <- do.call(rbind, lapply(M25_block2, neg_trials_func))
+M25_block2_neg$direction <- "negative"
+all25_block2_pos <- rbind(O25_block2_pos, M25_block2_pos)
+all25_block2_neg <- rbind(O25_block2_neg, M25_block2_neg)
+all25_block2_direction <- rbind(all25_block2_pos, all25_block2_neg)
+
+```
+
+# BLOCK 3
+```{r}
+Oextract25_3 <- function(df){
+  new_df <- df[c(196:220),]
+  new_df$transition <- "pre"
+return(new_df)
+}
+Mextract25_3 <- function(df){
+  new_df <- df[c(131:155),]
+  new_df$transition <- "post"
+return(new_df)
+}
+O25_block3 <- lapply(COdata, Oextract25_3)
+M25_block3 <- lapply(CMdata, Mextract25_3)
+O25_block3_medOI <- do.call(rbind, lapply(O25_block3, calc_medianOI))
+M25_block3_medOI <- do.call(rbind, lapply(M25_block3, calc_medianOI))
+O25_block3_meanscore <- do.call(rbind, lapply(O25_block3, calc_meanscore))
+M25_block3_meanscore <- do.call(rbind, lapply(M25_block3, calc_meanscore))
+
+O25_block3_medOI$transition <- "pre"
+O25_block3_medOI$pairtype <- "original"
+O25_block3_medOI$block <- "switch 3"
+O25_block3_medOI$participant <- num
+M25_block3_medOI$transition <- "post (late)"
+M25_block3_medOI$pairtype <- "metamer"
+M25_block3_medOI$block <- "switch 3"
+M25_block3_medOI$participant <- num
+
+O25_block3_meanscore$transition <- "pre"
+O25_block3_meanscore$pairtype <- "original"
+O25_block3_meanscore$block <- "switch 3"
+O25_block3_meanscore$participant <- num
+M25_block3_meanscore$transition <- "post (late)"
+M25_block3_meanscore$pairtype <- "metamer"
+M25_block3_meanscore$block <- "switch 3"
+M25_block3_meanscore$participant <- num
+
+# likelihood weightings
+O25_block3ln <- lapply(O25_block3, lwcalc)
+M25_block3ln <- lapply(M25_block3, lwcalc)
+
+O25_block3bn <-data.frame(do.call(rbind, lapply(O25_block3ln, coef))) 
+M25_block3bn <-data.frame(do.call(rbind, lapply(M25_block3ln, coef))) 
+O25_block3bn$participant <- num
+O25_block3bn$pair_type <- "original"
+O25_block3bn$block <- "switch 1"
+O25_block3bn$transition <- "pre"
+M25_block3bn$participant <- num
+M25_block3bn$pair_type <- "metamer"
+M25_block3bn$block <- "switch 1"
+M25_block3bn$transition <- "post (late)"
+
+## split the trials into pos or neg likelihood mean 
+O25_block3_pos <- do.call(rbind, lapply(O25_block3, pos_trials_func))
+O25_block3_pos$direction <- "positive"
+O25_block3_neg <- do.call(rbind, lapply(O25_block3, neg_trials_func))
+O25_block3_neg$direction <- "negative"
+M25_block3_pos <- do.call(rbind, lapply(M25_block3, pos_trials_func))
+M25_block3_pos$direction <- "positive"
+M25_block3_neg <- do.call(rbind, lapply(M25_block3, neg_trials_func))
+M25_block3_neg$direction <- "negative"
+all25_block3_pos <- rbind(O25_block3_pos, M25_block3_pos)
+all25_block3_neg <- rbind(O25_block3_neg, M25_block3_neg)
+all25_block3_direction <- rbind(all25_block3_pos, all25_block3_neg)
+
+```
+
+# BLOCK 4 
+```{r}
+Oextract25_4 <- function(df){
+  new_df <- df[c(246:270),]
+  new_df$transition <- "post"
+return(new_df)
+}
+Mextract25_4 <- function(df){
+  new_df <- df[c(156:180),]
+  new_df$transition <- "pre"
+return(new_df)
+}
+O25_block4 <- lapply(COdata, Oextract25_4)
+M25_block4 <- lapply(CMdata, Mextract25_4)
+O25_block4
+
+O25_block4_medOI <- do.call(rbind, lapply(O25_block4, calc_medianOI))
+M25_block4_medOI <- do.call(rbind, lapply(M25_block4, calc_medianOI))
+O25_block4_meanscore <- do.call(rbind, lapply(O25_block4, calc_meanscore))
+M25_block4_meanscore <- do.call(rbind, lapply(M25_block4, calc_meanscore))
+
+O25_block4_medOI$transition <- "post (late)"
+O25_block4_medOI$pairtype <- "original"
+O25_block4_medOI$block <- "switch 4"
+O25_block4_medOI$participant <- num
+M25_block4_medOI$transition <- "pre"
+M25_block4_medOI$pairtype <- "metamer"
+M25_block4_medOI$block <- "switch 4"
+M25_block4_medOI$participant <- num
+
+O25_block4_meanscore$transition <- "post (late)"
+O25_block4_meanscore$pairtype <- "original"
+O25_block4_meanscore$block <- "switch 4"
+O25_block4_meanscore$participant <- num
+M25_block4_meanscore$transition <- "pre"
+M25_block4_meanscore$pairtype <- "metamer"
+M25_block4_meanscore$block <- "switch 4"
+M25_block4_meanscore$participant <- num
+
+# likelihood weightings
+O25_block4ln <- lapply(O25_block4, lwcalc)
+M25_block4ln <- lapply(M25_block4, lwcalc)
+
+O25_block4bn <-data.frame(do.call(rbind, lapply(O25_block4ln, coef))) 
+M25_block4bn <-data.frame(do.call(rbind, lapply(M25_block4ln, coef))) 
+O25_block4bn$participant <- num
+O25_block4bn$pair_type <- "original"
+O25_block4bn$block <- "switch 2"
+O25_block4bn$transition <- "post (late)"
+M25_block4bn$participant <- num
+M25_block4bn$pair_type <- "metamer"
+M25_block4bn$block <- "switch 2"
+M25_block4bn$transition <- "pre"
+
+# split the trials into pos or neg likelihood mean 
+O25_block4_pos <- do.call(rbind, lapply(O25_block4, pos_trials_func))
+O25_block4_pos$direction <- "positive"
+O25_block4_neg <- do.call(rbind, lapply(O25_block4, neg_trials_func))
+O25_block4_neg$direction <- "negative"
+M25_block4_pos <- do.call(rbind, lapply(M25_block4, pos_trials_func))
+M25_block4_pos$direction <- "positive"
+M25_block4_neg <- do.call(rbind, lapply(M25_block4, neg_trials_func))
+M25_block4_neg$direction <- "negative"
+all25_block4_pos <- rbind(O25_block4_pos, M25_block4_pos)
+all25_block4_neg <- rbind(O25_block4_neg, M25_block4_neg)
+all25_block4_direction <- rbind(all25_block4_pos, all25_block4_neg)
+
+```
+
+## combine and rank order
+```{r}
+all25_meanscore <- rbind(O25_block1_meanscore, M25_block1_meanscore, O25_block2_meanscore, M25_block2_meanscore,
+                         O25_block3_meanscore, M25_block3_meanscore, O25_block4_meanscore, M25_block4_meanscore)
+all25_meanscore$rankscore <- rank(all25_meanscore$avgscore)
+all25_medOI <- rbind(O25_block1_medOI, M25_block1_medOI, O25_block2_medOI, M25_block2_medOI,
+                         O25_block3_medOI, M25_block3_medOI, O25_block4_medOI, M25_block4_medOI)
+all25_medOI$rankOI <- rank(all25_medOI$OIavg)
+
+all25_lw <- rbind(O25_block1bn, M25_block1bn, O25_block2bn, M25_block2bn, 
+                  O25_block3bn, M25_block3bn, O25_block4bn, M25_block4bn)
+```
+
+## score analyses
+
+```{r}
+
+score_25_model <- aov(rankscore~transition*pairtype, all25_meanscore)  
+summary(score_25_model)
+
+pre_meanscore <- all25_meanscore  %>%
+  filter(transition == "pre")
+
+post_meanscore <- all25_meanscore %>%
+  filter(transition == "post (late)") 
+
+wilcox.test(pre_meanscore$avgscore, post_meanscore$avgscore, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pre_meanscore$avgscore, post_meanscore$avgscore, paired = TRUE)
+shapiro.test(all25_meanscore$avgscore)
+```
+
+## plot for scores 
+```{r}
+all25_meanscore$transition <- factor(all25_meanscore$transition, levels = c("pre", "post (late)"))
+score25plot <- ggplot(all25_meanscore, aes(y=avgscore, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Mean Score", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+score25plot
+```
+
+## LW ANALYSES
+```{r}
+pre_25lw <- all25_lw %>%
+  filter(transition == "pre") 
+
+post_25lw <- all25_lw %>%
+  filter(transition == "post (late)") 
+
+
+wilcox.test(pre_25lw$Likelihood_Mean, post_25lw$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pre_25lw$Likelihood_Mean, post_25lw$Likelihood_Mean, paired = TRUE)
+shapiro.test(all25_lw$Likelihood_Mean)
+
+wilcox.test(pre_25lw$Likelihood_Mean, mu = lwOpt, conf.int = TRUE)
+wilcoxonZ(pre_25lw$Likelihood_Mean, mu = lwOpt)
+wilcox.test(post_25lw$Likelihood_Mean, mu = lwOpt, conf.int = TRUE)
+wilcoxonZ(post_25lw$Likelihood_Mean, mu = lwOpt)
+
+
+median(pre_25lw$Likelihood_Mean)
+IQR(pre_25lw$Likelihood_Mean)
+median(post_25lw$Likelihood_Mean)
+IQR(post_25lw$Likelihood_Mean)
+
+```
+
+```{r}
+all25_lw$transition <- factor(all25_lw$transition, levels = c("pre", "post (late)"))
+lw25plot <- ggplot(all25_lw, aes(y=Likelihood_Mean, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Sensory Weighting", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+lw25plot
+```
+
+
+## OI analyses
+```{r}
+
+oi_25_model <- aov(rankOI~transition*pairtype, all25_medOI)  
+summary(oi_25_model)
+
+kruskal.test(OIavg~transition, all25_medOI)
+kruskal.test(OIavg~pairtype, all25_medOI)
+
+pre_medOI <- all25_medOI %>%
+  filter(transition == "pre")
+
+post_medOI <- all25_medOI %>%
+  filter(transition == "post")
+```
+
+## TRANSFORM OI 
+## block1_25
+```{r}
+b1_25_O_oimatrix <- matrix(NA, nrow = 25, ncol = length(O25_block1))
+for (i in seq_along(O25_block1)) {
+  b1_25_O_oimatrix[, i] <- O25_block1[[i]]$OI[1:25]
+}
+b1_25_O_med_oi_values <- apply(b1_25_O_oimatrix, 1, median)
+b1_25_OmedOI_df <- data.frame(trial = seq(-25, -1),medOI = b1_25_O_med_oi_values)
+
+## compute the confidence intervals
+b1_25_O_CI <- t(apply(b1_25_O_oimatrix, 1, calculate_CI))
+b1_25_OmedOI_df$upperCI <- b1_25_O_CI[, 2]
+b1_25_OmedOI_df$lowerCI <- b1_25_O_CI[, 1]
+
+b1_25_OmedOI_df$avg <- median(b1_25_OmedOI_df$medOI)
+b1_25_OmedOI_df$transition <- "pre"
+
+
+b1_25_M_oimatrix <- matrix(NA, nrow = 25, ncol = length(M25_block1))
+for (i in seq_along(M25_block1)) {
+  b1_25_M_oimatrix[, i] <- M25_block1[[i]]$OI[1:25]
+}
+b1_25_M_med_oi_values <- apply(b1_25_M_oimatrix, 1, median)
+b1_25_MmedOI_df <- data.frame(trial = seq(1, 25),medOI = b1_25_M_med_oi_values)
+
+## compute the confidence intervals
+b1_25_M_CI <- t(apply(b1_25_M_oimatrix, 1, calculate_CI))
+b1_25_MmedOI_df$upperCI <- b1_25_M_CI[, 2]
+b1_25_MmedOI_df$lowerCI <- b1_25_M_CI[, 1]
+
+b1_25_MmedOI_df$avg <- median(b1_25_MmedOI_df$medOI)
+b1_25_MmedOI_df$transition <- "post"
+
+b1_25_combined_medOI_df <- rbind(b1_25_OmedOI_df, b1_25_MmedOI_df)
+b1_25_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b1_25_combined_medOI_df)) <= 25, "original", "metamer")
+b1_25_combined_medOI_df$trial <- as.numeric(b1_25_combined_medOI_df$trial)
+b1_25_combined_medOI_df$block <- "switch 1"
+
+```
+
+## block2_25
+```{r}
+b2_25_O_oimatrix <- matrix(NA, nrow = 25, ncol = length(O25_block2))
+for (i in seq_along(O25_block2)) {
+  b2_25_O_oimatrix[, i] <- O25_block1[[i]]$OI[1:25]
+}
+b2_25_O_med_oi_values <- apply(b2_25_O_oimatrix, 1, median)
+b2_25_OmedOI_df <- data.frame(trial = seq(1, 25),medOI = b2_25_O_med_oi_values)
+
+## compute the confidence intervals
+b2_25_O_CI <- t(apply(b2_25_O_oimatrix, 1, calculate_CI))
+b2_25_OmedOI_df$upperCI <- b2_25_O_CI[, 2]
+b2_25_OmedOI_df$lowerCI <- b2_25_O_CI[, 1]
+
+b2_25_OmedOI_df$avg <- median(b2_25_OmedOI_df$medOI)
+b2_25_OmedOI_df$transition <- "post"
+
+
+b2_25_M_oimatrix <- matrix(NA, nrow = 25, ncol = length(M25_block2))
+for (i in seq_along(M25_block2)) {
+  b2_25_M_oimatrix[, i] <- M25_block2[[i]]$OI[1:25]
+}
+b2_25_M_med_oi_values <- apply(b2_25_M_oimatrix, 1, median)
+b2_25_MmedOI_df <- data.frame(trial = seq(-25, -1),medOI = b2_25_M_med_oi_values)
+
+## compute the confidence intervals
+b2_25_M_CI <- t(apply(b2_25_M_oimatrix, 1, calculate_CI))
+b2_25_MmedOI_df$upperCI <- b2_25_M_CI[, 2]
+b2_25_MmedOI_df$lowerCI <- b2_25_M_CI[, 1]
+
+b2_25_MmedOI_df$avg <- median(b2_25_MmedOI_df$medOI)
+b2_25_MmedOI_df$transition <- "pre"
+
+b2_25_combined_medOI_df <- rbind(b2_25_OmedOI_df, b2_25_MmedOI_df)
+b2_25_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b2_25_combined_medOI_df)) <= 25, "original", "metamer")
+b2_25_combined_medOI_df$trial <- as.numeric(b2_25_combined_medOI_df$trial)
+b2_25_combined_medOI_df$block <- "switch 2"
+
+```
+
+## block3_25
+```{r}
+b3_25_O_oimatrix <- matrix(NA, nrow = 25, ncol = length(O25_block3))
+for (i in seq_along(O25_block3)) {
+  b3_25_O_oimatrix[, i] <- O25_block3[[i]]$OI[1:25]
+}
+b3_25_O_med_oi_values <- apply(b3_25_O_oimatrix, 1, median)
+b3_25_OmedOI_df <- data.frame(trial = seq(-25, -1),medOI = b3_25_O_med_oi_values)
+
+## compute the confidence intervals
+b3_25_O_CI <- t(apply(b3_25_O_oimatrix, 1, calculate_CI))
+b3_25_OmedOI_df$upperCI <- b3_25_O_CI[, 2]
+b3_25_OmedOI_df$lowerCI <- b3_25_O_CI[, 1]
+
+b3_25_OmedOI_df$avg <- median(b3_25_OmedOI_df$medOI)
+b3_25_OmedOI_df$transition <- "pre"
+
+
+b3_25_M_oimatrix <- matrix(NA, nrow = 25, ncol = length(M25_block3))
+for (i in seq_along(M25_block3)) {
+  b3_25_M_oimatrix[, i] <- M25_block3[[i]]$OI[1:25]
+}
+b3_25_M_med_oi_values <- apply(b3_25_M_oimatrix, 1, median)
+b3_25_MmedOI_df <- data.frame(trial = seq(1, 25),medOI = b3_25_M_med_oi_values)
+
+## compute the confidence intervals
+b3_25_M_CI <- t(apply(b3_25_M_oimatrix, 1, calculate_CI))
+b3_25_MmedOI_df$upperCI <- b3_25_M_CI[, 2]
+b3_25_MmedOI_df$lowerCI <- b3_25_M_CI[, 1]
+
+b3_25_MmedOI_df$avg <- median(b3_25_MmedOI_df$medOI)
+b3_25_MmedOI_df$transition <- "post"
+
+b3_25_combined_medOI_df <- rbind(b3_25_OmedOI_df, b3_25_MmedOI_df)
+b3_25_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b3_25_combined_medOI_df)) <= 25, "original", "metamer")
+b3_25_combined_medOI_df$trial <- as.numeric(b3_25_combined_medOI_df$trial)
+b3_25_combined_medOI_df$block <- "switch 3"
+```
+
+## block4_25
+```{r}
+b4_25_O_oimatrix <- matrix(NA, nrow = 25, ncol = length(O25_block4))
+for (i in seq_along(O25_block4)) {
+  b4_25_O_oimatrix[, i] <- O25_block4[[i]]$OI[1:25]
+}
+b4_25_O_med_oi_values <- apply(b4_25_O_oimatrix, 1, median)
+b4_25_OmedOI_df <- data.frame(trial = seq(1, 25),medOI = b4_25_O_med_oi_values)
+
+## compute the confidence intervals
+b4_25_O_CI <- t(apply(b4_25_O_oimatrix, 1, calculate_CI))
+b4_25_OmedOI_df$upperCI <- b4_25_O_CI[, 2]
+b4_25_OmedOI_df$lowerCI <- b4_25_O_CI[, 1]
+
+b4_25_OmedOI_df$avg <- median(b4_25_OmedOI_df$medOI)
+b4_25_OmedOI_df$transition <- "post"
+
+
+b4_25_M_oimatrix <- matrix(NA, nrow = 25, ncol = length(M25_block4))
+for (i in seq_along(M25_block4)) {
+  b4_25_M_oimatrix[, i] <- M25_block4[[i]]$OI[1:25]
+}
+b4_25_M_med_oi_values <- apply(b4_25_M_oimatrix, 1, median)
+b4_25_MmedOI_df <- data.frame(trial = seq(-25, -1),medOI = b4_25_M_med_oi_values)
+
+## compute the confidence intervals
+b4_25_M_CI <- t(apply(b4_25_M_oimatrix, 1, calculate_CI))
+b4_25_MmedOI_df$upperCI <- b4_25_M_CI[, 2]
+b4_25_MmedOI_df$lowerCI <- b4_25_M_CI[, 1]
+
+b4_25_MmedOI_df$avg <- median(b4_25_MmedOI_df$medOI)
+b4_25_MmedOI_df$transition <- "pre"
+
+b4_25_combined_medOI_df <- rbind(b4_25_OmedOI_df, b4_25_MmedOI_df)
+b4_25_combined_medOI_df$pairtype <- ifelse(seq_len(nrow(b4_25_combined_medOI_df)) <= 25, "original", "metamer")
+b4_25_combined_medOI_df$trial <- as.numeric(b4_25_combined_medOI_df$trial)
+b4_25_combined_medOI_df$block <- "switch 4"
+
+```
+
+```{r}
+all_25_combined_medOI_df <- rbind(b1_25_combined_medOI_df, b2_25_combined_medOI_df, 
+                                 b3_25_combined_medOI_df, b4_25_combined_medOI_df)
+
+all_25_combined_medOI_df$block <- factor(all_25_combined_medOI_df$block, levels= c("switch 1", "switch 2",
+                                                                             "switch 3", "switch 4"))
+
+all_25_OIplot <- ggplot(all_25_combined_medOI_df, aes(y=medOI, x=trial, colour=transition,fill=transition)) +
+  geom_ribbon(aes(ymin=lowerCI, ymax=upperCI), alpha=0.2, linetype=0) +
+  geom_line() +
+  # geom_line(aes(y=avg), linetype=2) +
+  # facet_wrap(~block) +
+  scale_colour_manual(values = c("darkblue", "steelblue1")) +
+  scale_fill_manual(values = c("darkblue", "steelblue1")) +
+  labs(x="Trials From Transition", y="Optimality Index") +
+  theme_bw(base_size = 12) 
+  # theme(axis.title = element_text(size=20))
+  # theme(panel.grid.major = element_blank(), 
+   #     panel.grid.minor = element_blank())
+
+print(all_25_OIplot)
+
+```
+
+## THROW AWAY SWITCH 4 
+
+## BLOCK 1
+```{r}
+Oextract_gap50_1 <- function(df){
+  new_df <- df[c(91:130),]
+  new_df$transition <- "pre"
+return(new_df)
+} 
+Mextract_gap50_1 <- function(df){
+  new_df <- df[c(51:90),]
+  new_df$transition <- "post"
+return(new_df)
+}
+
+  
+Ogap50_block1 <- lapply(COdata, Oextract_gap50_1)
+Mgap50_block1 <- lapply(CMdata, Mextract_gap50_1)
+
+Ogap50_block1_medOI <- do.call(rbind, lapply(Ogap50_block1, calc_medianOI))
+Mgap50_block1_medOI <- do.call(rbind, lapply(Mgap50_block1, calc_medianOI))
+Ogap50_block1_meanscore <- do.call(rbind, lapply(Ogap50_block1, calc_meanscore))
+Mgap50_block1_meanscore <- do.call(rbind, lapply(Mgap50_block1, calc_meanscore))
+
+Ogap50_block1_medOI$transition <- "pre"
+Ogap50_block1_medOI$pairtype <- "original"
+Ogap50_block1_medOI$block <- "switch 1"
+Ogap50_block1_medOI$participant <- num
+Mgap50_block1_medOI$transition <- "post (late)"
+Mgap50_block1_medOI$pairtype <- "metamer"
+Mgap50_block1_medOI$block <- "switch 1"
+Mgap50_block1_medOI$participant <- num
+
+Ogap50_block1_meanscore$transition <- "pre"
+Ogap50_block1_meanscore$pairtype <- "original"
+Ogap50_block1_meanscore$block <- "switch 1"
+Ogap50_block1_meanscore$participant <- num
+Mgap50_block1_meanscore$transition <- "post (late)"
+Mgap50_block1_meanscore$pairtype <- "metamer"
+Mgap50_block1_meanscore$block <- "switch 1"
+Mgap50_block1_meanscore$participant <- num
+
+# likelihood weightings
+Ogap50_block1ln <- lapply(Ogap50_block1, lwcalc)
+Mgap50_block1ln <- lapply(Mgap50_block1, lwcalc)
+
+Ogap50_block1bn <-data.frame(do.call(rbind, lapply(Ogap50_block1ln, coef))) 
+Mgap50_block1bn <-data.frame(do.call(rbind, lapply(Mgap50_block1ln, coef))) 
+Ogap50_block1bn$participant <- num
+Ogap50_block1bn$pair_type <- "original"
+Ogap50_block1bn$block <- "switch 1"
+Ogap50_block1bn$transition <- "pre"
+Mgap50_block1bn$participant <- num
+Mgap50_block1bn$pair_type <- "metamer"
+Mgap50_block1bn$block <- "switch 1"
+Mgap50_block1bn$transition <- "post (late)"
+
+```
+
+# BLOCK 2
+```{r}
+Oextract_gap50_2 <- function(df){
+  new_df <- df[c(181:220),]
+  new_df$transition <- "post"
+return(new_df)
+}
+Mextract_gap50_2 <- function(df){
+  new_df <- df[c(51:90),]
+  new_df$transition <- "pre"
+return(new_df)
+}
+Ogap50_block2 <- lapply(COdata, Oextract_gap50_2)
+Mgap50_block2 <- lapply(CMdata, Mextract_gap50_2)
+Ogap50_block2_medOI <- do.call(rbind, lapply(Ogap50_block2, calc_medianOI))
+Mgap50_block2_medOI <- do.call(rbind, lapply(Mgap50_block2, calc_medianOI))
+Ogap50_block2_meanscore <- do.call(rbind, lapply(Ogap50_block2, calc_meanscore))
+Mgap50_block2_meanscore <- do.call(rbind, lapply(Mgap50_block2, calc_meanscore))
+
+Ogap50_block2_medOI$transition <- "post (late)"
+Ogap50_block2_medOI$pairtype <- "original"
+Ogap50_block2_medOI$block <- "switch 2"
+Ogap50_block2_medOI$participant <- num
+Mgap50_block2_medOI$transition <- "pre"
+Mgap50_block2_medOI$pairtype <- "metamer"
+Mgap50_block2_medOI$block <- "switch 2"
+Mgap50_block2_medOI$participant <- num
+
+Ogap50_block2_meanscore$transition <- "post (late)"
+Ogap50_block2_meanscore$pairtype <- "original"
+Ogap50_block2_meanscore$block <- "switch 2"
+Ogap50_block2_meanscore$participant <- num
+Mgap50_block2_meanscore$transition <- "pre"
+Mgap50_block2_meanscore$pairtype <- "metamer"
+Mgap50_block2_meanscore$block <- "switch 2"
+Mgap50_block2_meanscore$participant <- num
+
+# likelihood weightings
+Ogap50_block2ln <- lapply(Ogap50_block2, lwcalc)
+Mgap50_block2ln <- lapply(Mgap50_block2, lwcalc)
+
+Ogap50_block2bn <-data.frame(do.call(rbind, lapply(Ogap50_block2ln, coef))) 
+Mgap50_block2bn <-data.frame(do.call(rbind, lapply(Mgap50_block2ln, coef))) 
+Ogap50_block2bn$participant <- num
+Ogap50_block2bn$pair_type <- "original"
+Ogap50_block2bn$block <- "switch 2"
+Ogap50_block2bn$transition <- "post (late)"
+Mgap50_block2bn$participant <- num
+Mgap50_block2bn$pair_type <- "metamer"
+Mgap50_block2bn$block <- "switch 2"
+Mgap50_block2bn$transition <- "pre"
+
+```
+
+# BLOCK 3
+```{r}
+Oextract_gap50_3 <- function(df){
+  new_df <- df[c(181:220),]
+  new_df$transition <- "pre"
+return(new_df)
+}
+Mextract_gap50_3 <- function(df){
+  new_df <- df[c(141:180),]
+  new_df$transition <- "post"
+return(new_df)
+}
+Ogap50_block3 <- lapply(COdata, Oextract_gap50_3)
+Mgap50_block3 <- lapply(CMdata, Mextract_gap50_3)
+Ogap50_block3_medOI <- do.call(rbind, lapply(Ogap50_block3, calc_medianOI))
+Mgap50_block3_medOI <- do.call(rbind, lapply(Mgap50_block3 , calc_medianOI))
+Ogap50_block3_meanscore <- do.call(rbind, lapply(Ogap50_block3, calc_meanscore))
+Mgap50_block3_meanscore <- do.call(rbind, lapply(Mgap50_block3, calc_meanscore))
+
+Ogap50_block3_medOI$transition <- "pre"
+Ogap50_block3_medOI$pairtype <- "original"
+Ogap50_block3_medOI$block <- "switch 3"
+Ogap50_block3_medOI$participant <- num
+Mgap50_block3_medOI$transition <- "post (late)"
+Mgap50_block3_medOI$pairtype <- "metamer"
+Mgap50_block3_medOI$block <- "switch 3"
+Mgap50_block3_medOI$participant <- num
+
+Ogap50_block3_meanscore$transition <- "pre"
+Ogap50_block3_meanscore$pairtype <- "original"
+Ogap50_block3_meanscore$block <- "switch 3"
+Ogap50_block3_meanscore$participant <- num
+Mgap50_block3_meanscore$transition <- "post (late)"
+Mgap50_block3_meanscore$pairtype <- "metamer"
+Mgap50_block3_meanscore$block <- "switch 3"
+Mgap50_block3_meanscore$participant <- num
+
+# likelihood weightings
+Ogap50_block3ln <- lapply(Ogap50_block3, lwcalc)
+Mgap50_block3ln <- lapply(Mgap50_block3, lwcalc)
+
+Ogap50_block3bn <-data.frame(do.call(rbind, lapply(Ogap50_block3ln, coef))) 
+Mgap50_block3bn <-data.frame(do.call(rbind, lapply(Mgap50_block3ln, coef))) 
+Ogap50_block3bn $participant <- num
+Ogap50_block3bn $pair_type <- "original"
+Ogap50_block3bn $block <- "switch 3"
+Ogap50_block3bn $transition <- "pre"
+Mgap50_block3bn$participant <- num
+Mgap50_block3bn$pair_type <- "metamer"
+Mgap50_block3bn$block <- "switch 3"
+Mgap50_block3bn$transition <- "post (late)"
+
+```
+
+
+
+## SCORES
+```{r}
+allgap50_meanscore <- rbind(Ogap50_block1_meanscore, Mgap50_block1_meanscore, Ogap50_block2_meanscore,
+                            Mgap50_block2_meanscore, Ogap50_block3_meanscore, Mgap50_block3_meanscore)
+allgap50_meanscore$transition <- factor(allgap50_meanscore$transition, levels = c("pre", "post (late)"))
+scoreallgap50plot <- ggplot(allgap50_meanscore, aes(y=avgscore, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Mean Score", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+scoreallgap50plot
+```
+```{r}
+pregap50_meanscore <- allgap50_meanscore  %>%
+  filter(transition == "pre")
+
+postgap50_meanscore <- allgap50_meanscore %>%
+  filter(transition == "post (late)") 
+
+wilcox.test(pregap50_meanscore$avgscore, postgap50_meanscore$avgscore,paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pregap50_meanscore$avgscore, postgap50_meanscore$avgscore, paired = TRUE)
+shapiro.test(allgap50_meanscore$avgscore)
+
+median(pregap50_meanscore$avgscore)
+IQR(pregap50_meanscore$avgscore)
+median(postgap50_meanscore$avgscore)
+IQR(postgap50_meanscore$avgscore)
+```
+
+## LW
+```{r}
+allgap50_lw <- rbind(Ogap50_block1bn, Mgap50_block1bn, Ogap50_block2bn, 
+                     Mgap50_block2bn, Ogap50_block3bn, Mgap50_block3bn)
+pregap50lw <- allgap50_lw %>%
+  filter(transition == "pre") 
+
+postgap50lw <- allgap50_lw %>%
+  filter(transition == "post (late)") 
+
+
+wilcox.test(pregap50lw$Likelihood_Mean, postgap50lw$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pregap50lw$Likelihood_Mean, postgap50lw$Likelihood_Mean, paired = TRUE)
+shapiro.test(allgap50_lw$Likelihood_Mean)
+
+wilcox.test(pregap50lw$Likelihood_Mean, mu = lwOpt, conf.int = TRUE)
+wilcoxonZ(pregap50lw$Likelihood_Mean, mu = lwOpt)
+wilcox.test(postgap50lw$Likelihood_Mean, mu = lwOpt, conf.int = TRUE)
+wilcoxonZ(postgap50lw$Likelihood_Mean, mu = lwOpt)
+
+median(pregap50lw$Likelihood_Mean)
+IQR(pregap50lw$Likelihood_Mean)
+median(postgap50lw$Likelihood_Mean)
+IQR(postgap50lw$Likelihood_Mean)
+```
+```{r}
+allgap50_lw$transition <- factor(allgap50_lw$transition, levels = c("pre", "post (late)"))
+lwgap50plot <- ggplot(allgap50_lw, aes(y=Likelihood_Mean, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Sensory Weighting", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+lwgap50plot
+```
+
+## outliers for LW
+```{r}
+LWpreoutliers <- pregap50lw %>%
+    mutate(medianLW = median(Likelihood_Mean)) %>% #Calculates the median lw value of this data sets weightings
+    mutate(madLW = mad(Likelihood_Mean)) %>%  #Calculates the MAD for the lw
+    mutate(upperLW = medianLW+(3*madLW)) %>% #Defines the upper limit of the OI at 3*MAD
+    mutate(lowerLW = medianLW-(3*madLW)) %>%  #Defines the lower limit
+  filter(Likelihood_Mean >= upperLW | Likelihood_Mean <= lowerLW)
+  
+
+LWpostoutliers <- postgap50lw %>%
+    mutate(medianLW = median(Likelihood_Mean)) %>% #Calculates the median lw value of this data sets weightings
+    mutate(madLW = mad(Likelihood_Mean)) %>%  #Calculates the MAD for the lw
+    mutate(upperLW = medianLW+(3*madLW)) %>% #Defines the upper limit of the OI at 3*MAD
+    mutate(lowerLW = medianLW-(3*madLW)) %>%  #Defines the lower limit
+  filter(Likelihood_Mean >= upperLW | Likelihood_Mean <= lowerLW)
+
+allLWoutliers <- allgap50_lw %>%
+    mutate(medianLW = median(Likelihood_Mean)) %>% #Calculates the median lw value of this data sets weightings
+    mutate(madLW = mad(Likelihood_Mean)) %>%  #Calculates the MAD for the lw
+    mutate(upperLW = medianLW+(3*madLW)) %>% #Defines the upper limit of the OI at 3*MAD
+    mutate(lowerLW = medianLW-(3*madLW)) %>%  #Defines the lower limit
+  filter(Likelihood_Mean >= upperLW | Likelihood_Mean <= lowerLW)
+
+```
+
+
+```{r}
+allgap50LW_2 <- subset(allgap50_lw, Likelihood_Mean <= 1.5)
+# allgap50LW_2 <- subset(allgap50LW_2, Likelihood_Mean >= -0.5 )
+
+preallgap50LW_2 <- allgap50LW_2 %>%
+  filter(transition == "pre")
+
+postallgap50LW_2 <- allgap50LW_2 %>%
+  filter(transition == "post (late)")
+
+wilcox.test(preallgap50LW_2$Likelihood_Mean, postallgap50LW_2$Likelihood_Mean)
+
+allgap50LW_posoutliers <- subset(allgap50_lw, Likelihood_Mean >= 1 )
+allgap50LW_negoutliers <- subset(allgap50LW_2, Likelihood_Mean <= -0.5)
+```
+
+```{r}
+allgap50LW_2$transition <- factor(allgap50LW_2$transition, levels = c("pre", "post (late)"))
+allgap50LW_2plot <- ggplot(allgap50LW_2, aes(y=Likelihood_Mean, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Sensory Weighting", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+allgap50LW_2plot
+```
+
+## ACTUAL LW ANALYSES
+```{r}
+if ("package:plyr" %in% search()) {
+  detach("package:plyr", unload=TRUE)
+}
+
+library(dplyr)
+
+pregap50lw$participant <- as.factor(pregap50lw$participant)
+postgap50lw$participant <- as.factor(postgap50lw$participant)
+
+pregap50lwsummary <- pregap50lw %>%
+  group_by(participant) %>%
+  summarise(Likelihood_Mean = median(Likelihood_Mean))
+pregap50lwsummary$transition <- "pre"
+
+postgap50lwsummary <- postgap50lw %>%
+  group_by(participant) %>%
+  summarise(Likelihood_Mean = median(Likelihood_Mean))
+postgap50lwsummary$transition <- "post (late)"
+
+allgap50lwsummary <- rbind(pregap50lwsummary, postgap50lwsummary)
+
+wilcox.test(pregap50lwsummary$Likelihood_Mean, postgap50lwsummary$Likelihood_Mean, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pregap50lwsummary$Likelihood_Mean, postgap50lwsummary$Likelihood_Mean, paired = TRUE)
+shapiro.test(allgap50lwsummary$Likelihood_Mean)
+```
+
+````{r}
+allgap50lwsummary$transition <- factor(allgap50lwsummary$transition, levels = c("pre", "post (late)"))
+allgap50lwsummaryplot <- ggplot(allgap50lwsummary, aes(y=Likelihood_Mean, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Sensory Weighting", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+allgap50lwsummaryplot
+```
+
+## ACTUAL SCORE ANALYSES
+```{r}
+if ("package:plyr" %in% search()) {
+  detach("package:plyr", unload=TRUE)
+}
+
+library(dplyr)
+
+pregap50_meanscore$participant <- as.factor(pregap50_meanscore$participant)
+postgap50_meanscore$participant <- as.factor(postgap50_meanscore$participant)
+
+pregap50_meanscoresummary <- pregap50_meanscore %>%
+  group_by(participant) %>%
+  summarise(avgscore = median(avgscore))
+pregap50_meanscoresummary$transition <- "pre"
+
+postgap50_meanscoresummary <- postgap50_meanscore %>%
+  group_by(participant) %>%
+  summarise(avgscore = median(avgscore))
+postgap50_meanscoresummary$transition <- "post (late)"
+
+allgap50_meanscoresummary <- rbind(pregap50_meanscoresummary, postgap50_meanscoresummary)
+
+wilcox.test(pregap50_meanscoresummary$avgscore, postgap50_meanscoresummary$avgscore, paired = TRUE, conf.int = TRUE)
+wilcoxonZ(pregap50_meanscoresummary$avgscore, postgap50_meanscoresummary$avgscore, paired = TRUE)
+shapiro.test(allgap50_meanscoresummary$avgscore)
+```
+
+```{r}
+
+allgap50_meanscoresummary$transition <- factor(allgap50_meanscoresummary$transition, levels = c("pre", "post (late)"))
+allgap50_meanscoresummaryplot <- ggplot(allgap50_meanscoresummary, aes(y=avgscore, x=transition, colour=transition)) +
+  geom_boxplot() +
+  geom_jitter(alpha = 0.7)+
+  scale_colour_manual(values = c("palevioletred1", "mediumpurple1")) +
+  labs(x="Trial Type", y="Mean Score", colour = "Trial Type") +
+  theme_bw(base_size = 12)
+
+allgap50_meanscoresummaryplot
+```
